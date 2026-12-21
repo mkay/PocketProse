@@ -38,6 +38,13 @@ class ExcerptTest {
     }
 
     @Test
+    fun `nested emphasis is unwrapped whole, and arithmetic keeps its asterisks`() {
+        // Issue #4's spelling: the underscores used to survive inside the stripped bold.
+        val note = Note.parse("---\ntitle: \"x\"\ntags: []\n---\n\n**_Pocket Prose_** und 2 * 3 * 4\n")
+        assertEquals("Pocket Prose und 2 * 3 * 4", Excerpt.of(note))
+    }
+
+    @Test
     fun `the export's embed comments do not reach the reader`() {
         // 24 of these across three notes, all beside a PDF link. Invisible in any renderer, and
         // stripped for display only — never removed from the file.

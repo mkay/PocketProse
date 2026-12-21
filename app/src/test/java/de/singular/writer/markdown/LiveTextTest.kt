@@ -58,6 +58,53 @@ class LiveTextTest {
         assertEquals("x**y", shown("x**y"))
     }
 
+    /** The non-marker styles of [text] with the cursor elsewhere, as (visible words, mark). */
+    private fun painted(text: String): List<Pair<String, Mark>> {
+        val live = Live.of(text, IntRange(-5, -5))
+        val visible = shown(text)
+        return live.styles.filter { !it.isMarker }.map { visible.substring(it.start, it.end) to it.mark }
+    }
+
+    @Test
+    fun `emphasis nests inside emphasis`() {
+        // Issue #4: the underscores inside the bold stayed on screen and the words stayed upright.
+        assertEquals("Pocket Prose", shown("**_Pocket Prose_**"))
+        assertEquals(listOf("Pocket Prose" to Mark.BOLD_ITALIC), painted("**_Pocket Prose_**"))
+        assertEquals(listOf("Pocket Prose" to Mark.BOLD_ITALIC), painted("_**Pocket Prose**_"))
+        assertEquals(listOf("Pocket Prose" to Mark.BOLD_ITALIC), painted("__*Pocket Prose*__"))
+        assertEquals(listOf("Pocket Prose" to Mark.BOLD_ITALIC), painted("***Pocket Prose***"))
+        assertEquals(listOf("Pocket Prose" to Mark.BOLD_ITALIC), painted("___Pocket Prose___"))
+    }
+
+    @Test
+    fun `a nested span need not cover the whole of the outer one`() {
+        assertEquals("ganz fett und kursiv", shown("**ganz _fett_ und kursiv**"))
+        assertEquals(
+            listOf("ganz fett und kursiv" to Mark.BOLD, "fett" to Mark.ITALIC),
+            painted("**ganz _fett_ und kursiv**"),
+        )
+        // A closing run of three gives one to each span it closes.
+        assertEquals("so weit", shown("**so *weit***"))
+        assertEquals(listOf("so weit" to Mark.BOLD, "weit" to Mark.ITALIC), painted("**so *weit***"))
+        assertEquals("so weit", shown("***so** weit*"))
+        assertEquals(listOf("so weit" to Mark.ITALIC, "so" to Mark.BOLD), painted("***so** weit*"))
+    }
+
+    @Test
+    fun `each nested span reveals its own markers`() {
+        val text = "**ganz _fett_ und**"
+        // In the bold but not at the italic: only the bold's markers come back.
+        assertEquals("**ganz fett und**", shown(text, cursor = 3))
+        // At the italic: both, since the italic is inside the bold.
+        assertEquals(text, shown(text, cursor = 9))
+    }
+
+    @Test
+    fun `code is not scanned for emphasis`() {
+        assertEquals("a *b* c", shown("`a *b* c`"))
+        assertEquals(listOf("a *b* c" to Mark.CODE), painted("`a *b* c`"))
+    }
+
     @Test
     fun `only the span the cursor is in reveals itself`() {
         val text = "**eins** und **zwei**"

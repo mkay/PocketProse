@@ -5,9 +5,9 @@ package de.singular.writer.markdown
 /**
  * Inline markup inside a line: emphasis, links, images, code.
  *
- * Only [strip] so far, which is what the library list needs — the editor's live styling in phase 4
- * needs the *spans* rather than the plain text, and will grow this file into a real inline scanner.
- * The two must agree when it does, so keep the vocabulary here and add to it in one place.
+ * Only [strip] so far, which is what the library list needs. Emphasis and code are found by
+ * [Emphasis], the scanner the editor's live styling uses too, so a row strips exactly the markers
+ * the editor hides.
  */
 object Inline {
 
@@ -27,9 +27,6 @@ object Inline {
     /** `[text](url)` — the text survives, the target does not. */
     private val LINK = Regex("""\[([^\]]*)]\([^)]*\)""")
 
-    /** `**bold**`, `*italic*`, `__bold__`, `_italic_`, `` `code` ``. */
-    private val EMPHASIS = Regex("""(\*{1,2}|_{1,2}|`)(.+?)\1""")
-
     /**
      * [text] with its markup removed, leaving what a reader would actually read.
      *
@@ -43,6 +40,17 @@ object Inline {
         .replace(COMMENT, "")
         .replace(IMAGE, "")
         .replace(LINK) { it.groupValues[1] }
-        .replace(EMPHASIS) { it.groupValues[2] }
+        .let(::withoutMarkers)
         .trim()
+
+    /**
+     * [text] without the markers of its emphasis and code — the same characters the editor hides,
+     * found by the same scanner, nested emphasis included (issue #4).
+     */
+    private fun withoutMarkers(text: String): String {
+        val markers = Emphasis.spans(text).flatMap { listOf(it.open, it.close) }.sortedByDescending { it.first }
+        val sb = StringBuilder(text)
+        for (r in markers) sb.delete(r.first, r.last + 1)
+        return sb.toString()
+    }
 }

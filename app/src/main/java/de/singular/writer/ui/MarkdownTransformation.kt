@@ -83,13 +83,14 @@ data class MarkdownTransformation(
      *
      * A revealed marker is only dimmed, never given the style it introduces: the point of showing
      * `**` is to say "these characters are here and you may delete them", and a bold asterisk reads
-     * as part of the word instead.
+     * as part of the word instead. Upright as well as unbolded, since a marker can sit inside the
+     * content of another span — the `**` of `_**so**_` is inside an italic.
      *
      * Heading sizes are relative (`em`) rather than absolute, so they follow whatever the reader has
      * set the body size to instead of overriding it.
      */
     private fun style(mark: Mark, level: Int, isMarker: Boolean): SpanStyle {
-        if (isMarker) return SpanStyle(color = marker, fontWeight = FontWeight.Normal)
+        if (isMarker) return SpanStyle(color = marker, fontWeight = FontWeight.Normal, fontStyle = FontStyle.Normal)
         return when (mark) {
             Mark.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
             Mark.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)

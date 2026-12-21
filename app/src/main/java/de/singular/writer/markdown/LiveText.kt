@@ -77,27 +77,6 @@ object Live {
      */
     const val SEAM = "\u200B"
 
-    /**
-     * Emphasis, in the four spellings this app supports.
-     *
-     * Ordered longest-first so `**` is tried before `*`; a shorter marker matching first would turn
-     * `**bold**` into an italic containing a stray asterisk.
-     *
-     * Content must not be empty and must not begin or end with whitespace — `* ` at the start of a
-     * line is a bullet, and `a * b * c` is arithmetic, not emphasis. Neither may it span a blank
-     * line: emphasis does not run across a paragraph break, and without that guard a single stray
-     * asterisk would italicise the rest of the note.
-     */
-    private val EMPHASIS = listOf(
-        "***" to Mark.BOLD_ITALIC,
-        "___" to Mark.BOLD_ITALIC,
-        "**" to Mark.BOLD,
-        "__" to Mark.BOLD,
-        "*" to Mark.ITALIC,
-        "_" to Mark.ITALIC,
-        "`" to Mark.CODE,
-    )
-
     /** `## Strophe` — the hashes and the space after them are the marker. */
     private val HEADING = Regex("""^(#{1,6})[ \t]+(?=\S)""", RegexOption.MULTILINE)
 
@@ -167,31 +146,10 @@ object Live {
             )
         }
 
-        var i = 0
-        outer@ while (i < text.length) {
-            if (inRule(i)) { i++; continue }
-            for ((marker, mark) in EMPHASIS) {
-                if (!text.startsWith(marker, i)) continue
-                val contentStart = i + marker.length
-                if (contentStart >= text.length || text[contentStart].isWhitespace()) continue
-                // At least one character of content: the closing marker is looked for from the
-                // second character on. Looked for from the first, `**this` met its own second
-                // asterisk as a closing `*` and became an empty italic, which is all marker — so
-                // an unclosed bold vanished from the screen instead of showing as typed.
-                var j = contentStart + 1
-                while (j < text.length) {
-                    // Emphasis never runs across a paragraph break.
-                    if (text.startsWith("\n\n", j)) break
-                    if (text.startsWith(marker, j) && !text[j - 1].isWhitespace() && !inRule(j)) {
-                        spans += Span(mark, i until contentStart, contentStart until j, j until j + marker.length)
-                        i = j + marker.length
-                        continue@outer
-                    }
-                    j++
-                }
-            }
-            i++
-        }
+        // Emphasis and code: see `Emphasis` for how runs pair up, nesting included. A rule's
+        // characters are never markers — `***` is three asterisks and also a rule, and 20 notes in
+        // the archive use `- - -`.
+        spans += Emphasis.spans(text, ::inRule)
         return spans.sortedBy { it.open.first }
     }
 
