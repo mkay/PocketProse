@@ -174,7 +174,11 @@ object Live {
                 if (!text.startsWith(marker, i)) continue
                 val contentStart = i + marker.length
                 if (contentStart >= text.length || text[contentStart].isWhitespace()) continue
-                var j = contentStart
+                // At least one character of content: the closing marker is looked for from the
+                // second character on. Looked for from the first, `**this` met its own second
+                // asterisk as a closing `*` and became an empty italic, which is all marker — so
+                // an unclosed bold vanished from the screen instead of showing as typed.
+                var j = contentStart + 1
                 while (j < text.length) {
                     // Emphasis never runs across a paragraph break.
                     if (text.startsWith("\n\n", j)) break

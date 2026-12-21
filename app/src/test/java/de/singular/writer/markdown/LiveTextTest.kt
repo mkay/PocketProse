@@ -47,6 +47,18 @@ class LiveTextTest {
     }
 
     @Test
+    fun `an unclosed bold shows as typed`() {
+        // The two asterisks used to pair up as an empty italic and vanish together.
+        assertEquals("**this is bold", shown("**this is bold"))
+        assertEquals("und **das", shown("und **das"))
+        // One asterisk short is an italic with the spare one showing, as CommonMark reads it.
+        assertEquals("*this is bold", shown("**this is bold*"))
+        // Nothing between the markers is nothing to style.
+        assertEquals("a ** b", shown("a ** b"))
+        assertEquals("x**y", shown("x**y"))
+    }
+
+    @Test
     fun `only the span the cursor is in reveals itself`() {
         val text = "**eins** und **zwei**"
         assertEquals("**eins** und zwei", shown(text, cursor = 3))
