@@ -34,8 +34,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NoteAdd
@@ -487,8 +485,9 @@ fun EditorScreen(
                         contentDescription = stringResource(R.string.fullscreen_enter),
                     )
                 }
-                // The draft view, showing its state: an open eye while everything is
-                // on the page, a closed one while the scratch lines are out. In the bar and not
+                // The draft view, showing its state: the notes icon while everything is on the
+                // page, crossed out while the scratch lines are out — notes, not an eye, because
+                // an eye says "preview" and this takes out the writer's own notes. In the bar and not
                 // the menu because it is reached for mid-writing, several times over one note.
                 // Switching it on with nothing to leave out says how to mark a line, which is the
                 // one place the convention is explained in the app, at the moment somebody
@@ -502,7 +501,9 @@ fun EditorScreen(
                     }
                 }) {
                     Icon(
-                        imageVector = if (draft) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        painter = painterResource(
+                            if (draft) R.drawable.ic_speaker_notes_off else R.drawable.ic_speaker_notes,
+                        ),
                         contentDescription = stringResource(
                             if (draft) R.string.show_all_lines else R.string.show_draft,
                         ),
@@ -1047,10 +1048,11 @@ private fun FormatBar(
             FormatIcon(R.drawable.ic_format_indent_increase, R.string.format_indent, true) {
                 body.quoteLines()
             }
-            // Scratch, the same kind of line-based toggle as the indent, with the bar's eye
-            // crossed out: these lines are the ones that eye leaves out. Here rather than typed
-            // because the `+` has to be the line's first character, which is a hard place to hit.
-            FormatVector(Icons.Outlined.VisibilityOff, R.string.format_scratch, true) {
+            // Scratch, the same kind of line-based toggle as the indent, with the draft view's
+            // notes icon crossed out: these lines are the ones that view leaves out. Here rather
+            // than typed because the `+` has to be the line's first character, which is a hard
+            // place to hit.
+            FormatIcon(R.drawable.ic_speaker_notes_off, R.string.format_scratch, true) {
                 body.scratchLines()
             }
             FormatIcon(R.drawable.ic_horizontal_rule, R.string.format_rule, true) {

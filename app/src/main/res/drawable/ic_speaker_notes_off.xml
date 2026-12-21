@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Material Symbols, exported from assets/icons/speaker_notes_off_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg.
+
+  Drawn in white and tinted at the call site, the same way the wordmark is: the icon follows the
+  theme's ink rather than carrying a colour of its own. Do not hand-edit the path data — re-export.
+
+  This export's viewBox is 0 0 24 24, unlike the -960 ones, so the path needs no group.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M6.29,13.71Q6,13.43 6,13t0.29-0.71T7,12t0.71,0.29T8,13T7.71,13.71T7,14q-0.42,0-0.71-0.29ZM20.7,17.85L18.85,16H20V4H6.85l-2-2H20q0.83,0 1.41,0.59T22,4V16q0,0.65-0.36,1.14T20.7,17.85ZM13.85,11l-2-2H18v2H13.85ZM20.5,23.3L15.15,18H6L2,22V4.8L0.7,3.5L2.1,2.1L21.9,21.9l-1.4,1.4ZM8.6,11.4ZM12.85,10ZM6.29,10.71Q6,10.43 6,10Q6,9.57 6.29,9.29T7,9T7.71,9.29T8,10T7.71,10.71T7,11q-0.42,0-0.71-0.29ZM10.85,8L10,7.15V6h8V8H10.85ZM4,6.8V17.13L5.15,16H13.2L4,6.8Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>
