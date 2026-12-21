@@ -187,6 +187,7 @@
     <!-- The editor menu's pin entry: puts the pin tag on the note, or takes it off. -->
     <string name="pin_note">Pin note</string>
     <string name="unpin_note">Unpin note</string>
+    <string name="fullscreen_enter">Full screen</string>
     <string name="share_note">Share note</string>
     <!-- Editor menu, a toggle: show the Markdown as written instead of hiding the markers. -->
     <string name="show_source">Markdown source</string>

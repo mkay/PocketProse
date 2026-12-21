@@ -45,6 +45,7 @@
     <string name="editor_menu">Mehr</string>
     <string name="pin_note">Anheften</string>
     <string name="unpin_note">Loslösen</string>
+    <string name="fullscreen_enter">Vollbild</string>
     <string name="share_note">Teilen</string>
     <string name="show_source">Markdown-Quelltext</string>
     <string name="show_draft">Nur den Entwurf zeigen</string>

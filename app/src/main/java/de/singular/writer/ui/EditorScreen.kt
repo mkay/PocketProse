@@ -78,6 +78,16 @@ import de.singular.writer.markdown.Live
 import de.singular.writer.markdown.Scratch
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -375,6 +385,11 @@ fun EditorScreen(
     // for the convention and `draftOf` below for what is shown. Per note and not persisted: it is
     // a look, taken and put down, not a mode the app stays in.
     var draft by remember(document) { mutableStateOf(false) }
+    // Full screen: the bar, the tags and the phone's own bars gone, the page and nothing else. Per
+    // note and not persisted, like the draft view. Writing keeps the format bar, the one row with
+    // undo in it; back leaves full screen before it leaves the note. See `FullScreen`.
+    var fullscreen by remember(document) { mutableStateOf(false) }
+    FullScreen(fullscreen, onExit = { fullscreen = false })
     val focusManager = LocalFocusManager.current
     val editorScope = rememberCoroutineScope()
 
@@ -449,7 +464,7 @@ fun EditorScreen(
         LocalTextContextMenuDropdownProvider provides NoTextContextMenu,
     ) {
     Column(modifier.fillMaxSize()) {
-        TopAppBar(
+        if (!fullscreen) TopAppBar(
             // Empty on purpose. The title is in the note now, in the note's own face, scrolling with
             // it — so repeating it here would name the page twice, and the bar's job on a writing
             // screen is to hold the way out and nothing else. The tags left the top of this screen
@@ -464,24 +479,15 @@ fun EditorScreen(
                 }
             },
             actions = {
-                // The pin, out in the bar and showing its state: it began as a menu entry and was
-                // too hidden there, since whether a note is pinned is something to see, not only to
-                // change. It writes one tag, on the same terms as the tag sheet, so it sits behind
-                // the same gate — a note that cannot be written cannot be pinned.
-                if (editable) {
-                    val pinned = document.tags.any { Tags.isUnder(it, pinTag) }
-                    IconButton(onClick = { document.toggleTag(pinTag) }) {
-                        Icon(
-                            painter = painterResource(
-                                if (pinned) R.drawable.ic_keep_filled else R.drawable.ic_keep,
-                            ),
-                            contentDescription = stringResource(
-                                if (pinned) R.string.unpin_note else R.string.pin_note,
-                            ),
-                        )
-                    }
+                // Full screen, where the pin used to be. The way back is the back gesture, since a
+                // button to leave would be chrome on a page that has none.
+                IconButton(onClick = { fullscreen = true }) {
+                    Icon(
+                        imageVector = Icons.Outlined.Fullscreen,
+                        contentDescription = stringResource(R.string.fullscreen_enter),
+                    )
                 }
-                // The draft view, showing its state like the pin: an open eye while everything is
+                // The draft view, showing its state: an open eye while everything is
                 // on the page, a closed one while the scratch lines are out. In the bar and not
                 // the menu because it is reached for mid-writing, several times over one note.
                 // Switching it on with nothing to leave out says how to mark a line, which is the
@@ -574,6 +580,31 @@ fun EditorScreen(
                             onShowSourceChange(!showSource)
                         },
                     )
+                    // The pin, showing its state in its icon. It was in the bar until full screen
+                    // took its place; the library row's mark is where a pin is seen, so here it only
+                    // needs to be changed. It writes one tag, on the same terms as the tag sheet,
+                    // so it sits behind the same gate — a note that cannot be written cannot be
+                    // pinned.
+                    if (editable) {
+                        val pinned = document.tags.any { Tags.isUnder(it, pinTag) }
+                        DropdownMenuItem(
+                            text = {
+                                Text(text = stringResource(if (pinned) R.string.unpin_note else R.string.pin_note))
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(
+                                        if (pinned) R.drawable.ic_keep_filled else R.drawable.ic_keep,
+                                    ),
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                open = false
+                                document.toggleTag(pinTag)
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(text = stringResource(R.string.share_note)) },
                         leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
@@ -598,7 +629,7 @@ fun EditorScreen(
             modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
         )
 
-        if (!editable) {
+        if (!editable && !fullscreen) {
             ReadOnlyNotice()
         }
 
@@ -609,7 +640,17 @@ fun EditorScreen(
         // them. The box around it is what the selection popup is positioned in: the page, so the
         // popup never sits over the bar or the keyboard.
         var page by remember { mutableStateOf<LayoutCoordinates?>(null) }
-        Box(Modifier.weight(1f).onGloballyPositioned { page = it }) {
+        // In full screen nothing above the page takes the top inset, so the page does — what is
+        // left of it with the status bar gone, which is the camera cutout.
+        Box(
+            Modifier
+                .weight(1f)
+                .then(
+                    if (fullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    else Modifier,
+                )
+                .onGloballyPositioned { page = it },
+        ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -770,7 +811,7 @@ fun EditorScreen(
         // writing.
         val writing = editable && focused != null
         val target = focused?.let(document::bufferAt)
-        Box(Modifier.heightIn(min = 56.dp)) {
+        if (!fullscreen || writing) Box(Modifier.heightIn(min = 56.dp)) {
             if (writing && target != null) {
                 FormatBar(
                     body = target,
@@ -1570,4 +1611,39 @@ private suspend fun keepOnRow(state: TextFieldState, layout: () -> TextLayoutRes
         if (target != cursor.start) state.edit { selection = TextRange(target) }
         return
     }
+}
+
+/**
+ * Hides the phone's status and navigation bars while [on], and gives the back gesture to [onExit].
+ *
+ * The bars come back with a swipe from the edge and go again by themselves — the platform's
+ * transient behaviour, so a glance at the clock does not end full screen. They are put back when
+ * full screen ends and when the editor leaves, so no other screen inherits a hidden bar.
+ *
+ * The back handler exists only while full screen is on, and that is load-bearing: the editor's
+ * caller registers its own handler, to leave the note, after this screen is composed, and the
+ * handler registered last wins. One composed at the moment full screen starts is newer than that,
+ * so back leaves full screen first and the note second.
+ */
+@Composable
+private fun FullScreen(on: Boolean, onExit: () -> Unit) {
+    val view = LocalView.current
+    DisposableEffect(on, view) {
+        val window = view.context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (on && controller != null) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (on) controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    if (on) BackHandler(onBack = onExit)
+}
+
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
