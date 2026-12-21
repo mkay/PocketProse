@@ -50,6 +50,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -118,6 +120,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import de.singular.writer.markdown.FormatActions
+import de.singular.writer.markdown.Formatted
 import de.singular.writer.markdown.ImageRef
 import de.singular.writer.markdown.LinkRef
 import de.singular.writer.markdown.Segment
@@ -918,14 +921,19 @@ private fun SelectionStrip(body: TextFieldState) {
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 4.dp),
         ) {
-            FormatIcon(R.drawable.ic_format_bold, R.string.format_bold, true) {
-                body.wrapSelection("**")
+            // What the selection already is, so the buttons can say so: a lit Bold means a press takes
+            // it off. Read from the buffer here, so the strip follows every change of selection.
+            val text = body.text.toString()
+            val range = body.selection
+            val on = remember(text, range) { FormatActions.formats(text, range.min, range.max) }
+            FormatToggle(R.drawable.ic_format_bold, R.string.format_bold, FormatActions.Format.BOLD in on) {
+                body.format(FormatActions::bold)
             }
-            FormatIcon(R.drawable.ic_format_italic, R.string.format_italic, true) {
-                body.wrapSelection("*")
+            FormatToggle(R.drawable.ic_format_italic, R.string.format_italic, FormatActions.Format.ITALIC in on) {
+                body.format(FormatActions::italic)
             }
-            FormatIcon(R.drawable.ic_format_quote, R.string.format_quote, true) {
-                body.wrapSelection("\"")
+            FormatToggle(R.drawable.ic_format_quote, R.string.format_quote, FormatActions.Format.QUOTES in on) {
+                body.format(FormatActions::quotes)
             }
             BarDivider()
             FormatIcon(R.drawable.ic_content_cut, R.string.format_cut, true) {
@@ -1115,6 +1123,26 @@ private fun FormatIcon(icon: Int, label: Int, enabled: Boolean, onClick: () -> U
     }
 }
 
+/**
+ * [FormatIcon] that says whether it is on: a selection that is already bold lights Bold, the way a
+ * word processor's toolbar does, so the press that takes it off is not a guess. A toggle to a
+ * screen reader too, which announces it as on or off.
+ */
+@Composable
+private fun FormatToggle(icon: Int, label: Int, checked: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    IconToggleButton(
+        checked = checked,
+        onCheckedChange = { onClick() },
+        colors = IconButtonDefaults.iconToggleButtonColors(
+            checkedContainerColor = scheme.secondaryContainer,
+            checkedContentColor = scheme.onSecondaryContainer,
+        ),
+    ) {
+        Icon(painter = painterResource(icon), contentDescription = stringResource(label))
+    }
+}
+
 /** [FormatIcon] for an icon from the Material set rather than from `res/drawable`. */
 @Composable
 private fun FormatVector(icon: ImageVector, label: Int, enabled: Boolean, onClick: () -> Unit) {
@@ -1169,11 +1197,12 @@ private fun ReadOnlyNotice() {
     }
 }
 
-/** Applies [FormatActions.wrap] to this buffer, keeping the selection on the words. */
-private fun TextFieldState.wrapSelection(marker: String) {
+/** Applies one of the strip's toggles to this buffer's selection, keeping it on the words. */
+private fun TextFieldState.format(action: (String, Int, Int) -> Formatted) {
     val range = selection
     if (range.collapsed) return
-    val result = FormatActions.wrap(text.toString(), range.min, range.max, marker)
+    val result = action(text.toString(), range.min, range.max)
+    if (result.text == text.toString()) return
     edit {
         replace(0, length, result.text)
         selection = TextRange(result.selectionStart, result.selectionEnd)

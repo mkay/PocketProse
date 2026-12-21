@@ -81,6 +81,128 @@ class FormatActionsTest {
         assertEquals("sag nie nie", off.text)
     }
 
+    // ===== bold and italic, asked of the text =====
+
+    /** [text] with the selection marked by `[` and `]`, for asserting both at once. */
+    private fun marked(r: Formatted): String =
+        r.text.substring(0, r.selectionStart) + "[" + r.text.substring(r.selectionStart, r.selectionEnd) + "]" +
+            r.text.substring(r.selectionEnd)
+
+    /** [action] over the part of [text] written between `[` and `]`. */
+    private fun press(text: String, action: (String, Int, Int) -> Formatted): String {
+        val a = text.indexOf('[')
+        val b = text.indexOf(']') - 1
+        return marked(action(text.replace("[", "").replace("]", ""), a, b))
+    }
+
+    private fun on(text: String): Set<FormatActions.Format> {
+        val a = text.indexOf('[')
+        val b = text.indexOf(']') - 1
+        return FormatActions.formats(text.replace("[", "").replace("]", ""), a, b)
+    }
+
+    @Test
+    fun `bold goes on and comes off again`() {
+        assertEquals("und **[das]** ist", press("und [das] ist", FormatActions::bold))
+        assertEquals("und [das] ist", press("und **[das]** ist", FormatActions::bold))
+    }
+
+    @Test
+    fun `bold selected with its markers comes off instead of doubling`() {
+        // The report: the markers show as soon as the selection reaches the word, so they get
+        // selected too, and the press used to put a second pair round the first.
+        assertEquals("[Pocket Prose]", press("[**Pocket Prose**]", FormatActions::bold))
+        assertEquals("[Pocket Prose]", press("*[*Pocket Prose*]*", FormatActions::bold))
+        assertEquals("[Pocket Prose]", press("[*Pocket Prose]*", FormatActions::italic))
+    }
+
+    @Test
+    fun `part of a bold span is bold, and the press unbolds the span`() {
+        assertEquals(setOf(FormatActions.Format.BOLD), on("**[Pocket] Prose**"))
+        assertEquals("[Pocket] Prose", press("**[Pocket] Prose**", FormatActions::bold))
+    }
+
+    @Test
+    fun `the other spelling comes off as itself`() {
+        assertEquals("und [das] ist", press("und __[das]__ ist", FormatActions::bold))
+        assertEquals("und [das] ist", press("und _[das]_ ist", FormatActions::italic))
+    }
+
+    @Test
+    fun `bold and italic come off each other separately`() {
+        assertEquals(setOf(FormatActions.Format.BOLD, FormatActions.Format.ITALIC), on("***[so]***"))
+        assertEquals("*[so]*", press("***[so]***", FormatActions::bold))
+        assertEquals("**[so]**", press("***[so]***", FormatActions::italic))
+        assertEquals("_[so]_", press("**_[so]_**", FormatActions::bold))
+        assertEquals("**[so]**", press("**_[so]_**", FormatActions::italic))
+        assertEquals("**[so]**", press("_**[so]**_", FormatActions::italic))
+        assertEquals("_[so]_", press("_**[so]**_", FormatActions::bold))
+        // …and go on inside one another.
+        assertEquals("***[so]***", press("**[so]**", FormatActions::italic))
+        assertEquals("_**[so]**_", press("_[so]_", FormatActions::bold))
+    }
+
+    @Test
+    fun `a selection over part of a bold span is not bold, and bolding absorbs the span`() {
+        assertEquals(emptySet<FormatActions.Format>(), on("**ganz** [fett und] mehr"))
+        assertEquals(emptySet<FormatActions.Format>(), on("**ga[nz** fett] mehr"))
+        assertEquals("**ga[nz fett]** mehr", press("**ga[nz** fett] mehr", FormatActions::bold))
+        assertEquals("**[eins zwei drei]**", press("[**eins** zwei **drei**]", FormatActions::bold))
+    }
+
+    @Test
+    fun `nested bold is told apart from the bold around it`() {
+        // Italic inside the bold: the italic goes, the bold stays.
+        assertEquals("**ganz [fett] und**", press("**ganz _[fett]_ und**", FormatActions::italic))
+        assertEquals("ganz _[fett]_ und", press("**ganz _[fett]_ und**", FormatActions::bold))
+    }
+
+    @Test
+    fun `whitespace stays outside the new markers`() {
+        assertEquals("Oh es **[reitet]** dich", press("Oh es [reitet ]dich", FormatActions::bold))
+    }
+
+    @Test
+    fun `bold toggling never loses a character`() {
+        val text = "Du **erreichst** mich *nicht*\nund _das_ ist gut so"
+        for (start in text.indices) {
+            for (end in start + 1..text.length) {
+                for (action in listOf(FormatActions::bold, FormatActions::italic)) {
+                    val once = action(text, start, end)
+                    val twice = action(once.text, once.selectionStart, once.selectionEnd)
+                    assertEquals(
+                        "letters must survive ($start..$end)",
+                        text.filter { it.isLetterOrDigit() },
+                        twice.text.filter { it.isLetterOrDigit() },
+                    )
+                    assertTrue(once.selectionStart in 0..once.selectionEnd && once.selectionEnd <= once.text.length)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a second press gives back the text the first one changed`() {
+        // Same text, not merely the same look. Left out: `_so_`, which comes back as `*so*`, the
+        // button's own spelling, and `**_so_**`, whose bold comes back inside the italic as
+        // `_**so**_` — a new pair goes round the selection, and the selection is inside the italic.
+        for (text in listOf("und [das] ist", "**[Pocket Prose]**", "[**Pocket Prose**]", "***[so]***")) {
+            for (action in listOf(FormatActions::bold, FormatActions::italic)) {
+                val twice = press(press(text, action), action)
+                assertEquals("two presses on $text", text.filter { it != '[' && it != ']' }, twice.filter { it != '[' && it != ']' })
+            }
+        }
+    }
+
+    @Test
+    fun `quotes selected along with the words come off`() {
+        assertEquals("sag [nie] nie", press("sag [\"nie\"] nie", FormatActions::quotes))
+        assertEquals(setOf(FormatActions.Format.QUOTES), on("sag [\"nie\"] nie"))
+        assertEquals(setOf(FormatActions.Format.QUOTES), on("sag \"[nie]\" nie"))
+        // Two quotations selected whole are not one inside out.
+        assertEquals("\"[\"a\" und \"b\"]\"", press("[\"a\" und \"b\"]", FormatActions::quotes))
+    }
+
     // ===== the indent =====
 
     @Test
