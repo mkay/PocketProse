@@ -78,6 +78,12 @@ import de.singular.writer.markdown.Live
 import de.singular.writer.markdown.Scratch
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -675,7 +681,8 @@ fun EditorScreen(
                                 else if (focused == i) focused = null
                             }
                             .padding(horizontal = 20.dp, vertical = 4.dp)
-                            .then(rules.modifier),
+                            .then(rules.modifier)
+                            .tapStaysOnItsRow(shown, enabled = editable && !draft && !showSource, rules.layout),
                         onTextLayout = rules.onTextLayout,
                     )
                     }
@@ -789,10 +796,14 @@ fun EditorScreen(
     }
 }
 
-/** What [RuleLines] hands its field: where to draw, and how to learn where the lines are. */
+/**
+ * What [RuleLines] hands its field: where to draw, how to learn where the lines are, and the field's
+ * layout as last reported, for [tapStaysOnItsRow].
+ */
 private class RuleDrawing(
     val modifier: Modifier,
     val onTextLayout: Density.(() -> TextLayoutResult?) -> Unit,
+    val layout: () -> TextLayoutResult?,
 )
 
 /**
@@ -833,18 +844,13 @@ private fun RuleLines(
                 val stroke = 1.dp.toPx()
                 for (rule in rules) {
                     if (rule.offset > result.layoutInput.text.length) continue
-                    var line = result.getLineForOffset(rule.offset)
-                    // An indented line under the rule is a paragraph of its own, and the rule's
-                    // empty row is then the last row of the paragraph before it, ending where the
-                    // indent begins. The lookup resolves an offset on that seam to the paragraph
-                    // that starts there, one row too low; the row that starts at the same offset
-                    // and comes first is the rule's.
-                    if (line > 0 && result.getLineStart(line - 1) == rule.offset) line--
+                    val line = result.getLineForOffset(rule.offset)
                     val y = (result.getLineTop(line) + result.getLineBottom(line)) / 2
                     drawLine(colour, Offset(0f, y), Offset(size.width, y), stroke)
                 }
             },
             onTextLayout = { getter -> layout = getter },
+            layout = { layout?.invoke() },
         )
     }
     content(drawing)
@@ -1496,4 +1502,72 @@ fun ConflictDialog(onKeepBoth: () -> Unit, onDiscard: () -> Unit) {
             TextButton(onClick = onDiscard) { Text(text = stringResource(R.string.conflict_discard)) }
         },
     )
+}
+
+/**
+ * A tap leaves the cursor on the row that was tapped.
+ *
+ * Tapping past the end of a line asks Android for the nearest position, and on the last row of a
+ * paragraph a tie goes to the paragraph's very end. Everywhere but beside an indented line that is
+ * right, because a paragraph's end is the end of the note. Beside one it is the `Live.SEAM` standing
+ * in for the line's newline, and the position after it is the boundary — drawn at the start of the
+ * next paragraph, so the cursor showed up on the line below the one tapped (issue #2). The seam is
+ * what makes the end of the line a position at all; this is what puts a tap there.
+ *
+ * **This is a workaround** for the platform's hit test, not a fix of it: the real one would be
+ * Compose indenting a paragraph without splitting the text there, or letting a paragraph end in a
+ * newline without adding a row, and neither is ours to change. So it is kept to one rule that knows
+ * nothing about quotes — the row the finger was on wins — and to taps alone. A long-press, a drag or
+ * a selection handle is left to the field; a handle hangs below its line, so the row a drag ends on
+ * says nothing about where the cursor was meant to go.
+ *
+ * The check waits for the layout to show the text the new selection produces, since the cursor
+ * arriving on a line can reveal markers and move everything after them.
+ */
+private fun Modifier.tapStaysOnItsRow(
+    state: TextFieldState,
+    enabled: Boolean,
+    layout: () -> TextLayoutResult?,
+): Modifier = if (!enabled) this else pointerInput(state) {
+    coroutineScope {
+        val scope = this
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+            var tap: Offset? = null
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+                if (event.changes.size > 1) break
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                if (!change.pressed) {
+                    val held = change.uptimeMillis - down.uptimeMillis
+                    if (held < viewConfiguration.longPressTimeoutMillis) tap = change.position
+                    break
+                }
+            }
+            val at = tap ?: return@awaitEachGesture
+            scope.launch { keepOnRow(state, layout, at) }
+        }
+    }
+}
+
+/** The body of [tapStaysOnItsRow]: once the layout has caught up, move a cursor that left the row. */
+private suspend fun keepOnRow(state: TextFieldState, layout: () -> TextLayoutResult?, at: Offset) {
+    repeat(4) {
+        withFrameNanos { }
+        val cursor = state.selection
+        if (!cursor.collapsed) return
+        val result = layout() ?: return
+        val text = state.text.toString()
+        val live = Live.of(text, cursor.min..cursor.max)
+        val shown = result.layoutInput.text.text
+        if (shown != Live.shownText(text, live.hide)) return@repeat
+        val tapped = result.getLineForVerticalPosition(at.y)
+        val caret = result.getLineForOffset(Live.toShown(cursor.start, live.hide))
+        if (tapped == caret) return
+        val end = Live.endOfRow(shown, result.getLineEnd(tapped))
+        val target = Live.toOriginal(end, live.hide)
+        if (target != cursor.start) state.edit { selection = TextRange(target) }
+        return
+    }
 }

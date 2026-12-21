@@ -465,7 +465,7 @@ class CorpusTest {
                     assertTrue("$name at $cursor: empty range", h.end > h.start)
                     last = h.end
                 }
-                val visible = body.length - live.hide.sumOf { it.end - it.start }
+                val visible = body.length - live.hide.sumOf { it.end - it.start - it.with.length }
                 for (st in live.styles) {
                     assertTrue("$name at $cursor: style before 0", st.start >= 0)
                     assertTrue("$name at $cursor: style past visible end", st.end <= visible)

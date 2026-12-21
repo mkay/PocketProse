@@ -24,8 +24,12 @@ data class Span(
     val level: Int = 0,
 )
 
-/** A range of original text the editor does not display. */
-data class Hidden(val start: Int, val end: Int)
+/**
+ * A range of original text the editor does not display as written: removed, or — when [with] is
+ * not empty — shown as [with] instead. The one replacement in use is [Live.SEAM] for a newline at
+ * the edge of an indented paragraph; see the note on [Live.of].
+ */
+data class Hidden(val start: Int, val end: Int, val with: String = "")
 
 /** A styled range, in **transformed** coordinates — what the reader actually sees. */
 data class Styled(val start: Int, val end: Int, val mark: Mark, val level: Int, val isMarker: Boolean)
@@ -66,6 +70,12 @@ data class LiveText(val hide: List<Hidden>, val styles: List<Styled>, val rules:
  * it without ever meeting it — and lets someone who has, fix it.
  */
 object Live {
+
+    /**
+     * What a newline at the edge of an indented paragraph is shown as: a zero-width space, which
+     * keeps a character between the end of one line and the start of the next without taking a row.
+     */
+    const val SEAM = "\u200B"
 
     /**
      * Emphasis, in the four spellings this app supports.
@@ -199,13 +209,23 @@ object Live {
      * indents a wrapped line's continuation as well as its first. Compose makes every range that
      * carries a paragraph style a paragraph of its own, stacked under the one before it — which is
      * a line break — so a newline sitting at a paragraph boundary would be a *second* break, and an
-     * empty row. Exactly one newline per boundary is therefore hidden, and which one is decided in
-     * [quoteParagraphs] so that every line of the file is one row on screen: the paragraph of an
-     * indented line runs on over the blank lines after it when another indented line follows, so
-     * those blank lines are rows inside it and only the last newline before the next block goes.
-     * The first version hid the newline after every indented line and the one before every block,
-     * which for one blank line between two blocks was both of that line's newlines — and the gap
-     * came out doubled.
+     * empty row. Exactly one newline per boundary is therefore taken out of the row count, and which
+     * one is decided in [quoteParagraphs] so that every line of the file is one row on screen: the
+     * paragraph of an indented line runs on over the blank lines after it when another indented line
+     * follows, so those blank lines are rows inside it and only the last newline before the next
+     * block goes. The first version hid the newline after every indented line and the one before
+     * every block, which for one blank line between two blocks was both of that line's newlines —
+     * and the gap came out doubled.
+     *
+     * ## The boundary newline becomes a seam, not nothing
+     *
+     * That newline is shown as [SEAM], a zero-width space, at the end of the paragraph before the
+     * boundary — not deleted. Deleted, it was the only character between the end of the line above
+     * and the start of the line below, so both collapsed into one offset on screen, and an offset
+     * where a paragraph ends is drawn at the start of the next one: the end of an indented line, and
+     * the end of the line above an indented block, had no cursor position at all (issue #2). With
+     * the seam there, the offset before it is the end of the line and the one after it the start of
+     * the next, exactly as the newline was in the file, and a zero-width character adds no row.
      *
      * The `> ` itself reveals under the cursor like any marker, and the [Mark.QUOTE] style over the
      * paragraph — marker included when it is showing — is what the transformation turns into the
@@ -265,7 +285,9 @@ object Live {
 
     /**
      * The paragraph each indented line becomes, as `start until end` in original coordinates, with
-     * the newlines that have to go for the rows to add up put into [hide].
+     * the newlines that have to go for the rows to add up put into [hide] as [SEAM]s. A seam ending
+     * an indented line is included in that line's paragraph, so that the end of the line is inside
+     * it; a seam above an indented block ends the paragraph of the text above.
      *
      * The arithmetic: a paragraph shows one row per newline in it plus one, and a paragraph boundary
      * is itself a row break. So for the screen to have exactly one row per line of the file, exactly
@@ -299,8 +321,8 @@ object Live {
         fun blank(line: Int) = text.substring(starts[line], endOf(line)).isBlank()
         val quoted = quotes.map { it.open.first }.toSet()
         fun isQuote(line: Int) = starts[line] in quoted
-        fun hideNewline(at: Int) {
-            if (at < text.length && text[at] == '\n' && hide.none { it.start == at }) hide += Hidden(at, at + 1)
+        fun seam(at: Int) {
+            if (at < text.length && text[at] == '\n' && hide.none { it.start == at }) hide += Hidden(at, at + 1, SEAM)
         }
 
         val out = ArrayList<Pair<Int, Int>>()
@@ -315,9 +337,13 @@ object Live {
                 next >= starts.size -> end = text.length
                 isQuote(next) -> {
                     end = endOf(next - 1)
-                    hideNewline(end)
+                    seam(end)
+                    end++
                 }
-                else -> hideNewline(end)
+                else -> {
+                    seam(end)
+                    end++
+                }
             }
 
             if (line > 0 && !isQuote(line - 1)) {
@@ -325,8 +351,8 @@ object Live {
                 while (above >= 0 && blank(above)) above--
                 when {
                     above >= 0 && isQuote(above) -> Unit
-                    above >= 0 -> hideNewline(endOf(line - 1))
-                    line >= 2 -> hideNewline(endOf(line - 1))
+                    above >= 0 -> seam(endOf(line - 1))
+                    line >= 2 -> seam(endOf(line - 1))
                     else -> start = 0
                 }
             }
@@ -335,12 +361,54 @@ object Live {
         return out
     }
 
-    /** [offset] in original coordinates, moved to where it lands once [hide] has been removed. */
+    /** [text] as the field shows it once [hide] has been applied. */
+    fun shownText(text: String, hide: List<Hidden>): String {
+        val sb = StringBuilder(text)
+        for (h in hide.sortedByDescending { it.start }) sb.replace(h.start, h.end, h.with)
+        return sb.toString()
+    }
+
+    /** [offset] in original coordinates, as a position in what the field shows. */
+    fun toShown(offset: Int, hide: List<Hidden>): Int = shift(offset, hide.sortedBy { it.start })
+
+    /**
+     * [shown], a position in what the field shows, back in original coordinates.
+     *
+     * A position where something removed sat maps past it — the end of `**drei**` on screen is the
+     * end of the line in the file, closing marker included. A position where a [SEAM] sits maps in
+     * front of it, which is the end of the line rather than the start of the next.
+     */
+    fun toOriginal(shown: Int, hide: List<Hidden>): Int {
+        var delta = 0
+        for (h in hide.sortedBy { it.start }) {
+            val at = h.start - delta
+            if (shown < at) break
+            if (h.with.isNotEmpty()) {
+                if (shown == at) break
+                if (shown < at + h.with.length) return h.start
+            }
+            delta += (h.end - h.start) - h.with.length
+        }
+        return shown + delta
+    }
+
+    /**
+     * The last position drawn on a row of the field, given where the layout says the row ends.
+     *
+     * A row ending in a [SEAM] ends at the paragraph boundary, and an offset on a boundary is drawn
+     * at the start of the next paragraph — so the end of that row, for the cursor, is in front of
+     * the seam. Any other row's end is its end.
+     */
+    fun endOfRow(shown: CharSequence, rowEnd: Int): Int =
+        if (rowEnd > 0 && rowEnd <= shown.length && shown.substring(rowEnd - 1, rowEnd) == SEAM) rowEnd - 1
+        else rowEnd
+
+    /** [offset] in original coordinates, moved to where it lands once [hide] has been applied. */
     private fun shift(offset: Int, hide: List<Hidden>): Int {
         var out = offset
         for (h in hide) {
-            if (h.end <= offset) out -= (h.end - h.start)
-            else if (h.start < offset) out -= (offset - h.start)
+            if (h.end <= offset) out -= (h.end - h.start) - h.with.length
+            else if (h.start < offset) out -= maxOf(0, (offset - h.start) - h.with.length)
         }
         return out
     }

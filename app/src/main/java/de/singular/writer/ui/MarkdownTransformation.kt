@@ -43,9 +43,10 @@ import de.singular.writer.markdown.Mark
  *
  * ## Order of operations
  *
- * Deletions run **back to front**, so that each range's original offsets are still valid when it is
- * reached — deleting forwards would shift every later range out from under itself. The styles are
- * then applied in transformed coordinates, which [Live] has already computed.
+ * Deletions — and the one replacement, a newline shown as `Live.SEAM` — run **back to front**, so
+ * that each range's original offsets are still valid when it is reached — deleting forwards would
+ * shift every later range out from under itself. The styles are then applied in transformed
+ * coordinates, which [Live] has already computed.
  *
  * A data class so that two equal transformations compare equal and Compose can skip work; the colours
  * are the only state.
@@ -63,12 +64,12 @@ data class MarkdownTransformation(
         val live = Live.of(text, selection.min..selection.max)
 
         for (h in live.hide.sortedByDescending { it.start }) {
-            replace(h.start, h.end, "")
+            replace(h.start, h.end, h.with)
         }
         for (s in live.styles) {
             if (s.start >= s.end || s.end > length) continue
             // An indented line is a paragraph of its own — see the note on `Live.of` for why its
-            // newline is hidden to make that work — and the indent is that paragraph's.
+            // newline is shown as a seam to make that work — and the indent is that paragraph's.
             if (s.mark == Mark.QUOTE && !s.isMarker) {
                 addStyle(QUOTE_INDENT, s.start, s.end)
                 continue

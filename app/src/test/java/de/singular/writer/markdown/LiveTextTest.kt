@@ -23,7 +23,7 @@ class LiveTextTest {
         val sel = if (cursor < 0) IntRange(-5, -5) else cursor..cursor
         val live = Live.of(text, sel)
         val sb = StringBuilder(text)
-        live.hide.sortedByDescending { it.start }.forEach { sb.delete(it.start, it.end) }
+        live.hide.sortedByDescending { it.start }.forEach { sb.replace(it.start, it.end, it.with) }
         return sb.toString()
     }
 
@@ -118,6 +118,9 @@ class LiveTextTest {
 
     // ===== indents =====
 
+    /** The seam a boundary newline is shown as, short for the expectations below. */
+    private val S = Live.SEAM
+
     /** The shown text cut at the paragraph boundaries [Live] asks for — one row per entry. */
     private fun paragraphs(text: String, cursor: Int = -1): List<String> {
         val sel = if (cursor < 0) IntRange(-5, -5) else cursor..cursor
@@ -133,13 +136,13 @@ class LiveTextTest {
     fun `an indented block is its own paragraphs and the rows come out as the file has them`() {
         // A, blank, B, C, blank, D — the case worked through in the note on `Live.of`.
         val text = "A\n\n> B\n> C\n\nD"
-        assertEquals(listOf("A\n", "B", "C", "\nD"), paragraphs(text))
+        assertEquals(listOf("A\n$S", "B$S", "C$S", "\nD"), paragraphs(text))
     }
 
     @Test
     fun `an indented line at either end of the note needs no newline of its own`() {
-        assertEquals(listOf("B", "C"), paragraphs("> B\nC"))
-        assertEquals(listOf("A", "B"), paragraphs("A\n> B"))
+        assertEquals(listOf("B$S", "C"), paragraphs("> B\nC"))
+        assertEquals(listOf("A$S", "B"), paragraphs("A\n> B"))
         assertEquals(listOf("B"), paragraphs("> B"))
         // The newline every note ends with stays: it is the row the cursor sits on.
         assertEquals(listOf("B\n"), paragraphs("> B\n"))
@@ -148,16 +151,16 @@ class LiveTextTest {
     @Test
     fun `blank lines between two indented blocks are rows inside the first`() {
         // One blank line, one row — the case that came out doubled.
-        assertEquals(listOf("B\n", "C"), paragraphs("> B\n\n> C"))
-        assertEquals(listOf("B\n\n", "C"), paragraphs("> B\n\n\n> C"))
+        assertEquals(listOf("B\n$S", "C"), paragraphs("> B\n\n> C"))
+        assertEquals(listOf("B\n\n$S", "C"), paragraphs("> B\n\n\n> C"))
     }
 
     @Test
     fun `blank lines above an indented block at the top of the note stay rows`() {
         assertEquals(listOf("\nB"), paragraphs("\n> B"))
-        assertEquals(listOf("\n", "B"), paragraphs("\n\n> B"))
-        assertEquals(listOf("A\n", "B"), paragraphs("A\n\n> B"))
-        assertEquals(listOf("A\n\n", "B"), paragraphs("A\n\n\n> B"))
+        assertEquals(listOf("\n$S", "B"), paragraphs("\n\n> B"))
+        assertEquals(listOf("A\n$S", "B"), paragraphs("A\n\n> B"))
+        assertEquals(listOf("A\n\n$S", "B"), paragraphs("A\n\n\n> B"))
     }
 
     @Test
@@ -174,12 +177,60 @@ class LiveTextTest {
     @Test
     fun `the indent marker comes back under the cursor, inside its paragraph`() {
         val text = "> eins\n> zwei"
-        assertEquals(listOf("eins", "zwei"), paragraphs(text))
-        assertEquals(listOf("> eins", "zwei"), paragraphs(text, cursor = 3))
-        assertEquals(listOf("eins", "> zwei"), paragraphs(text, cursor = 9))
+        assertEquals(listOf("eins$S", "zwei"), paragraphs(text))
+        assertEquals(listOf("> eins$S", "zwei"), paragraphs(text, cursor = 3))
+        assertEquals(listOf("eins$S", "> zwei"), paragraphs(text, cursor = 9))
         // The end of the line reveals it; the start of the next line does not.
-        assertEquals(listOf("> eins", "zwei"), paragraphs(text, cursor = 6))
-        assertEquals(listOf("eins", "> zwei"), paragraphs(text, cursor = 7))
+        assertEquals(listOf("> eins$S", "zwei"), paragraphs(text, cursor = 6))
+        assertEquals(listOf("eins$S", "> zwei"), paragraphs(text, cursor = 7))
+    }
+
+    @Test
+    fun `the end of a line beside an indented one is somewhere the cursor can be`() {
+        // Issue #2: the newline at a paragraph boundary used to be deleted, which left the end of
+        // the line and the start of the next as one offset on screen — drawn on the next line, so
+        // the end of the line had no cursor position at all. Shown as a seam instead, no newline
+        // vanishes: only the `> ` does, and the end of each line is inside its own paragraph.
+        val text = "Above the quote\n> eins zwei drei\n\nnach dem Zitat"
+        assertEquals(text.length - 2, shown(text).length)
+        assertEquals(listOf("Above the quote$S", "eins zwei drei$S", "\nnach dem Zitat"), paragraphs(text))
+        for (kinds in listOf("> a\n> b", "a\n> b", "> a\nb", "> a\n\nb", "a\n\n> b")) {
+            assertEquals(kinds, kinds.length - kinds.count { it == '>' } * 2, shown(kinds).length)
+        }
+    }
+
+    @Test
+    fun `the end of a row beside an indented line is the end of that line in the file`() {
+        // What a tap past the end of a row resolves to, in `tapStaysOnItsRow`. Rows here are the
+        // shown text's rows: "Above the quote" + seam, "eins zwei drei" + seam, "", "nach dem Zitat".
+        val text = "Above the quote\n> eins zwei drei\n\nnach dem Zitat"
+        val hide = Live.of(text, IntRange(-5, -5)).hide
+        val shown = Live.shownText(text, hide)
+        val firstEnd = shown.indexOf(S) + 1
+        val secondEnd = shown.indexOf(S, firstEnd) + 1
+        assertEquals(text.indexOf("\n> "), Live.toOriginal(Live.endOfRow(shown, firstEnd), hide))
+        assertEquals(text.indexOf("drei") + 4, Live.toOriginal(Live.endOfRow(shown, secondEnd), hide))
+        // The position after a seam is the start of the next line, as it was.
+        assertEquals(text.indexOf("eins"), Live.toOriginal(firstEnd, hide))
+        // A row with no seam ends where it ends.
+        assertEquals(shown.length, Live.endOfRow(shown, shown.length))
+    }
+
+    @Test
+    fun `positions survive the trip to the screen and back`() {
+        // Every offset that is shown somewhere comes back as itself; an offset inside a removed
+        // marker comes back past it, which is where the reader sees it.
+        val text = "## Titel\n**fett** und *kursiv*\n> ein **zwei**\n> drei\n\nEnde"
+        for (cursor in listOf(-1, 0, 12, 40, text.length)) {
+            val hide = Live.of(text, if (cursor < 0) IntRange(-5, -5) else cursor..cursor).hide
+            for (o in 0..text.length) {
+                val back = Live.toOriginal(Live.toShown(o, hide), hide)
+                val inside = hide.any { it.with.isEmpty() && o > it.start && o < it.end } ||
+                    hide.any { it.with.isEmpty() && o == it.start }
+                if (!inside) assertEquals("offset $o at cursor $cursor", o, back)
+                else assertTrue("offset $o at cursor $cursor came back as $back", back >= o)
+            }
+        }
     }
 
     @Test
@@ -220,12 +271,11 @@ class LiveTextTest {
     }
 
     @Test
-    fun `a rule directly above an indented line sits on the seam between the paragraphs`() {
-        // Rows: A, the rule's empty row, B. The indent's paragraph starts right where the rule's
-        // row ends, so the rule's offset is also the paragraph's start — `RuleLines` picks the
-        // row before the seam, not the one after.
+    fun `a rule directly above an indented line keeps a row of its own`() {
+        // Rows: A, the rule's empty row, B. The seam ending the rule's row keeps its offset off the
+        // boundary, so the lookup in `RuleLines` lands on the rule's row and not the indent's.
         val text = "A\n- - -\n> B"
-        assertEquals(listOf("A\n", "B"), paragraphs(text))
+        assertEquals(listOf("A\n$S", "B"), paragraphs(text))
         assertEquals(listOf(Rule(offset = 2, revealed = false)), Live.of(text, IntRange(-5, -5)).rules)
     }
 
@@ -250,7 +300,7 @@ class LiveTextTest {
                 last = h.end
             }
             // Every style must land inside the text that survives.
-            val visible = text.length - live.hide.sumOf { it.end - it.start }
+            val visible = text.length - live.hide.sumOf { it.end - it.start - it.with.length }
             for (s in live.styles) {
                 assertTrue("style starts before 0 at cursor $cursor", s.start >= 0)
                 assertTrue("style ends past the visible text at cursor $cursor", s.end <= visible)
