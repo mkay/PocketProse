@@ -1,0 +1,7 @@
+Full screen: a button in the editor's bar hides everything but the page. Writing keeps the format bar, and back brings the rest again. The pin moves into the editor's menu.
+
+Long-press a tag in the drawer to rename it or make it the start filter.
+
+Fixed: the end of a quote line, and of the line above one, can be reached by tapping again. An unclosed ** now shows as typed instead of vanishing.
+
+The draft view and the scratch button wear a notes icon instead of an eye.
