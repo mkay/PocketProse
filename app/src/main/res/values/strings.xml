@@ -298,6 +298,8 @@
     <string name="drawer_open">Show tags</string>
     <!-- The entry above the tag tree that clears any filter. -->
     <string name="drawer_all_notes">All notes</string>
+    <string name="tag_menu_rename">Rename…</string>
+    <string name="tag_menu_start">Set as start filter</string>
     <!-- Title over the tag tree. Says "topics" rather than "tags" nowhere on purpose: "tags" is the
          one piece of jargon the audience already knows from every other app, and inventing a
          synonym would be less clear, not more. What is hidden is the `#`, not the word. -->

@@ -8,6 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,8 +68,12 @@ fun TagDrawer(
     modifier: Modifier = Modifier,
     // Null where a long-press should do nothing — the settings screen borrows this drawer to pick a
     // start view, and renaming the archive from inside a preference is not what that gesture means
-    // there.
+    // there. Given, a long-press opens a menu on the row: Rename and Set as start filter; see [RowMenu].
     onRename: ((String) -> Unit)? = null,
+    /** `Settings.startTag`, for the check beside Set as start filter. Null is All notes. */
+    startTag: String? = null,
+    /** Makes a tag — or, given null, All notes — what the library opens on. */
+    onSetStart: ((String?) -> Unit)? = null,
     // How many notes still have tags written into their text — the reason the tree is empty, when it
     // is empty for that reason. Null in the settings screen's borrowed copy, which is a picker and
     // has no business offering to rewrite the folder from inside a preference.
@@ -86,12 +94,17 @@ fun TagDrawer(
                 )
             }
             item {
+                // Long-pressed, the one entry: Set as start filter, the direct way back to everything.
+                // No Rename — there is no such tag.
                 DrawerRow(
                     label = stringResource(R.string.drawer_all_notes),
                     count = totalNotes,
                     depth = 0,
                     selected = selected == null,
                     onClick = { onSelect(null) },
+                    menu = onSetStart?.let { set ->
+                        RowMenu(start = startTag == null, onSetStart = { set(null) }, onRename = null)
+                    },
                 )
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant,
@@ -119,7 +132,17 @@ fun TagDrawer(
             if (tree.isEmpty() || (tagsInText != null && tagsInText > 0)) {
                 item { EmptyTags(tagsInText, onMoveTags) }
             }
-            items(tree, selected, onSelect, onRename)
+            val menuFor: ((String) -> RowMenu)? = if (onRename == null || onSetStart == null) null else {
+                { path ->
+                    RowMenu(
+                        start = startTag == path,
+                        // Already the start view: the checked entry hands the start back to All notes.
+                        onSetStart = { onSetStart(if (startTag == path) null else path) },
+                        onRename = { onRename(path) },
+                    )
+                }
+            }
+            items(tree, selected, onSelect, menuFor)
         }
     }
 }
@@ -221,7 +244,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.items(
     nodes: List<Tags.Node>,
     selected: String?,
     onSelect: (String?) -> Unit,
-    onRename: ((String) -> Unit)?,
+    menuFor: ((String) -> RowMenu)?,
     depth: Int = 0,
 ) {
     nodes.forEach { node ->
@@ -241,12 +264,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.items(
                     expanded = expanded,
                     onExpandToggle = { expanded = !expanded },
                     onClick = { onSelect(node.path) },
-                    onLongClick = onRename?.let { { it(node.path) } },
+                    menu = menuFor?.invoke(node.path),
                 )
                 if (expanded) {
                     Column {
                         node.children.forEach { child ->
-                            ChildRows(child, selected, onSelect, onRename, depth + 1)
+                            ChildRows(child, selected, onSelect, menuFor, depth + 1)
                         }
                     }
                 }
@@ -267,7 +290,7 @@ private fun ChildRows(
     node: Tags.Node,
     selected: String?,
     onSelect: (String?) -> Unit,
-    onRename: ((String) -> Unit)?,
+    menuFor: ((String) -> RowMenu)?,
     depth: Int,
 ) {
     var expanded by rememberSaveable(node.path) {
@@ -282,9 +305,9 @@ private fun ChildRows(
         expanded = expanded,
         onExpandToggle = { expanded = !expanded },
         onClick = { onSelect(node.path) },
-        onLongClick = onRename?.let { { it(node.path) } },
+        menu = menuFor?.invoke(node.path),
     )
-    if (expanded) node.children.forEach { ChildRows(it, selected, onSelect, onRename, depth + 1) }
+    if (expanded) node.children.forEach { ChildRows(it, selected, onSelect, menuFor, depth + 1) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -298,13 +321,16 @@ private fun DrawerRow(
     expandable: Boolean = false,
     expanded: Boolean = false,
     onExpandToggle: () -> Unit = {},
-    // The All notes row passes none: there is no such tag to rename.
-    onLongClick: (() -> Unit)? = null,
+    // What a long-press opens; null, and a long-press is an ordinary tap — the settings screen's
+    // borrowed copy.
+    menu: RowMenu? = null,
 ) {
+    var open by remember { mutableStateOf(false) }
     val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
     val content =
         if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
 
+    Box {
     Surface(color = background, shape = RoundedCornerShape(6.dp), modifier = Modifier.padding(horizontal = 8.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -312,10 +338,10 @@ private fun DrawerRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
-                    if (onLongClick == null) {
+                    if (menu == null) {
                         Modifier.clickable(onClick = onClick)
                     } else {
-                        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                        Modifier.combinedClickable(onClick = onClick, onLongClick = { open = true })
                     },
                 )
                 .padding(start = 12.dp + (depth * 18).dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
@@ -356,7 +382,48 @@ private fun DrawerRow(
             )
         }
     }
+    if (menu != null) {
+        // Anchored to the row, so it opens where the finger is rather than at the panel's top.
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (menu.onRename != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.tag_menu_rename)) },
+                    onClick = {
+                        open = false
+                        menu.onRename()
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.tag_menu_start)) },
+                // Checked on the row that is the start view already, like the editor's Markdown
+                // source entry: a state shown by a check, and tapped again to undo.
+                trailingIcon = {
+                    if (menu.start) Icon(Icons.Filled.Check, contentDescription = null)
+                },
+                onClick = {
+                    open = false
+                    menu.onSetStart()
+                },
+            )
+        }
+    }
+    }
 }
+
+/**
+ * What a long-press on a drawer row offers.
+ *
+ * Rename was the whole of the gesture until 2026-12-21, opening its dialog directly. The start view
+ * joined it there because the only other way to set it was a picker two screens deep in Settings,
+ * which stays for anybody who looks for it there. [onRename] is null on the All notes row, which has
+ * no tag to rename; [start] says the row already is the start view, and its entry shows a check.
+ */
+private class RowMenu(
+    val start: Boolean,
+    val onSetStart: () -> Unit,
+    val onRename: (() -> Unit)?,
+)
 
 /** Keeps a childless row's label in line with an expandable one's. */
 @Composable

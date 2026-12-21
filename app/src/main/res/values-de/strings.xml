@@ -103,6 +103,8 @@
 
     <string name="drawer_open">Schlagworte anzeigen</string>
     <string name="drawer_all_notes">Alle Texte</string>
+    <string name="tag_menu_rename">Umbenennen…</string>
+    <string name="tag_menu_start">Als Startfilter setzen</string>
     <string name="drawer_tags">Schlagworte</string>
     <string name="drawer_expand">Verschachtelte Schlagworte anzeigen</string>
     <string name="drawer_collapse">Verschachtelte Schlagworte ausblenden</string>

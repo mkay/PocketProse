@@ -1096,6 +1096,8 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
                         },
                         modifier = Modifier.weight(1f, fill = false),
                         onRename = { renaming = it },
+                        startTag = settings.startTag,
+                        onSetStart = { settings.startTag = it },
                         // Only the tag half. A folder whose titles are in its bodies still fills
                         // this drawer perfectly well; it is body *tags* that leave it blank, and
                         // this line is here to explain a blank drawer rather than to advertise.
