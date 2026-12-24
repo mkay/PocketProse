@@ -1,0 +1,7 @@
+Fixed: unsaved text could be lost when leaving split-screen or when the app was closed from the background. Notes are now saved as soon as you leave the app, and stay open with your text in them.
+
+A backslash keeps a character from being formatting: \*word* shows its asterisks, G\#m reads G#m.
+
+Bold and italic nest in any spelling: **_word_** is bold italic.
+
+The bold, italic and quotes buttons light up when the selection has that format, and a press takes it off.
