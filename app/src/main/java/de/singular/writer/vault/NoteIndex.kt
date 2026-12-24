@@ -2,6 +2,7 @@
 
 package de.singular.writer.vault
 
+import de.singular.writer.markdown.Escapes
 import de.singular.writer.markdown.Excerpt
 import de.singular.writer.markdown.Note
 import de.singular.writer.markdown.Segments
@@ -273,7 +274,7 @@ class NoteIndex(notes: List<IndexedNote>) {
                 (
                     needle.isEmpty() ||
                         note.title.contains(needle, ignoreCase = true) ||
-                        note.body.contains(needle, ignoreCase = true) ||
+                        bodyContains(note.body, needle) ||
                         note.tags.any { it.contains(needle, ignoreCase = true) }
                     ) &&
                 when (filters.attachments) {
@@ -415,6 +416,14 @@ class NoteIndex(notes: List<IndexedNote>) {
     }
 
     /**
+     * Whether [body] holds [needle] as written, or as shown with escaping backslashes hidden: the
+     * file says `G\#m`, the screen says `G#m`, and either is a fair thing to type.
+     */
+    private fun bodyContains(body: String, needle: String): Boolean =
+        body.contains(needle, ignoreCase = true) ||
+            ('\\' in body && Escapes.strip(body).contains(needle, ignoreCase = true))
+
+    /**
      * Full-text search over title, tags and body, case-insensitively.
      *
      * The body is searched raw rather than through the excerpt: someone looking for a line they
@@ -425,7 +434,7 @@ class NoteIndex(notes: List<IndexedNote>) {
         if (needle.isEmpty()) return notes
         return notes.filter { indexed ->
             indexed.title.contains(needle, ignoreCase = true) ||
-                indexed.note.body.contains(needle, ignoreCase = true) ||
+                bodyContains(indexed.note.body, needle) ||
                 indexed.tags.any { it.contains(needle, ignoreCase = true) }
         }
     }

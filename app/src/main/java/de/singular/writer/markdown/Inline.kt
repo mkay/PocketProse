@@ -3,7 +3,7 @@
 package de.singular.writer.markdown
 
 /**
- * Inline markup inside a line: emphasis, links, images, code.
+ * Inline markup inside a line: emphasis, links, images, code, escapes.
  *
  * Only [strip] so far, which is what the library list needs. Emphasis and code are found by
  * [Emphasis], the scanner the editor's live styling uses too, so a row strips exactly the markers
@@ -37,14 +37,14 @@ object Inline {
      * file, and nothing here ever reaches disk.
      */
     fun strip(text: String): String = text
-        .replace(COMMENT, "")
-        .replace(IMAGE, "")
-        .replace(LINK) { it.groupValues[1] }
+        .let { Escapes.replaceUnescaped(COMMENT, it) { "" } }
+        .let { Escapes.replaceUnescaped(IMAGE, it) { "" } }
+        .let { Escapes.replaceUnescaped(LINK, it) { m -> m.groupValues[1] } }
         .let(::withoutMarkers)
         .trim()
 
     /**
-     * [text] without the markers of its emphasis and code — the same characters the editor hides,
+     * [text] without the markers of its emphasis and code, or its escaping backslashes — the same characters the editor hides,
      * found by the same scanner, nested emphasis included (issue #4).
      */
     private fun withoutMarkers(text: String): String {

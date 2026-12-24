@@ -439,9 +439,12 @@ class CorpusTest {
             val live = Live.of(body, IntRange(-5, -5))
             for (h in live.hide) {
                 val removed = body.substring(h.start, h.end)
+                // A backslash goes only on its own, and only in front of what it can escape: the
+                // sharps in `Sieger sehen anders aus 2.md`, written `G\#m` by another editor.
+                val escape = removed == "\\" && Escapes.isEscapable(body[h.end])
                 assertTrue(
                     "$name: live styling would hide \"$removed\"",
-                    removed.all { it in allowed },
+                    escape || removed.all { it in allowed },
                 )
             }
         }

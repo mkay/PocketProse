@@ -323,4 +323,15 @@ class FormatActionsTest {
         // And the line above it is still a line of the song, not a heading.
         assertTrue(Blocks.parse(text).any { it is Block.Paragraph && it.text == "Erste Zeile" })
     }
+
+    @Test
+    fun `a marker never lands between a backslash and what it escapes`() {
+        // The selection holds only `#m`: the backslash in front of it is hidden.
+        val on = FormatActions.bold("G\\#m", 2, 4)
+        assertEquals("G**\\#m**", on.text)
+        assertEquals("G\\#m", FormatActions.bold(on.text, on.selectionStart, on.selectionEnd).text)
+        val quoted = FormatActions.quotes("G\\#m", 2, 4)
+        assertEquals("G\"\\#m\"", quoted.text)
+        assertEquals("G\\#m", FormatActions.quotes(quoted.text, quoted.selectionStart, quoted.selectionEnd).text)
+    }
 }

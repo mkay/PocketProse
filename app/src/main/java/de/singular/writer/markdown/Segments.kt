@@ -71,8 +71,11 @@ object Segments {
 
     private val IMAGE = Regex("""!\[([^\]]*)]\(([^)]*)\)""")
 
-    /** An ordinary link: the same shape, without the leading `!` that makes it an image. */
-    private val LINK = Regex("""(?<!!)\[([^\]]*)]\(([^)]*)\)""")
+    /** The shape of an ordinary link. An image has it too, one character in: see [linksIn]. */
+    private val LINK = Regex("""\[([^\]]*)]\(([^)]*)\)""")
+
+    /** Every image in [text]. `\![so](x)` is not one: see [Escapes]. */
+    private fun images(text: String): Sequence<MatchResult> = Escapes.findUnescaped(IMAGE, text)
 
     /**
      * Split [body] at image lines and at tag lines. Never loses a byte: `join(split(x)) == x`.
@@ -102,14 +105,14 @@ object Segments {
             val end = if (nl < 0) body.length else nl + 1
             val raw = body.substring(i, end)
             val line = raw.removeSuffix("\n")
-            val images = IMAGE.findAll(raw).map { ImageRef(it.groupValues[1], it.groupValues[2]) }.toList()
+            val images = images(raw).map { ImageRef(it.groupValues[1], it.groupValues[2]) }.toList()
             when {
                 images.isNotEmpty() -> {
                     flush()
                     out += Segment.Images(
                         raw = raw,
                         images = images,
-                        trailing = Inline.strip(IMAGE.replace(raw, "")).trim(),
+                        trailing = Inline.strip(Escapes.replaceUnescaped(IMAGE, raw) { "" }).trim(),
                     )
                 }
 
@@ -153,7 +156,7 @@ object Segments {
      * neighbours do not end up separated by a double gap.
      */
     fun withoutImage(raw: String, ref: ImageRef): String {
-        val m = IMAGE.findAll(raw).firstOrNull { it.groupValues[1] == ref.alt && it.groupValues[2] == ref.path }
+        val m = images(raw).firstOrNull { it.groupValues[1] == ref.alt && it.groupValues[2] == ref.path }
             ?: return raw
         var from = m.range.first
         var to = m.range.last + 1
@@ -169,7 +172,7 @@ object Segments {
      * because it needs to know *where* they are as well as what they are.
      */
     fun imagesIn(body: String): List<ImageRef> =
-        IMAGE.findAll(body).map { ImageRef(it.groupValues[1], it.groupValues[2]) }.toList()
+        images(body).map { ImageRef(it.groupValues[1], it.groupValues[2]) }.toList()
 
     /**
      * Every non-image link in a note, in order, without duplicates.
@@ -177,9 +180,15 @@ object Segments {
      * Duplicates are dropped because the same file can be linked twice — `Wer geht vor 2.md` links
      * `Pasted Graphic 3.pdf` from two different places — and an attachment list that showed it twice
      * would be reporting the note's structure rather than its files.
+     *
+     * A `!` in front makes it an image instead, unless that `!` is escaped.
      */
     fun linksIn(body: String): List<LinkRef> =
-        LINK.findAll(body)
+        Escapes.findUnescaped(LINK, body)
+            .filterNot { m ->
+                val before = m.range.first - 1
+                before >= 0 && body[before] == '!' && !Escapes.isEscaped(body, before)
+            }
             .map { LinkRef(it.groupValues[1], it.groupValues[2]) }
             .distinctBy { it.target }
             .toList()

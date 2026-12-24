@@ -106,6 +106,8 @@ data class MarkdownTransformation(
             // not the song. Painted first, being the line's outermost span, so emphasis inside it
             // keeps its weight and takes the dimming.
             Mark.SCRATCH -> SpanStyle(color = marker)
+            // The character after a backslash is plain text, which is the whole point of the backslash.
+            Mark.ESCAPE -> SpanStyle()
         }
     }
 

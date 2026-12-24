@@ -3,7 +3,7 @@
 package de.singular.writer.markdown
 
 /** What a run of marked-up text is. */
-enum class Mark { BOLD, ITALIC, BOLD_ITALIC, CODE, HEADING, RULE, QUOTE, SCRATCH }
+enum class Mark { BOLD, ITALIC, BOLD_ITALIC, CODE, HEADING, RULE, QUOTE, SCRATCH, ESCAPE }
 
 /**
  * One piece of markup found in the text, in **original** coordinates.
@@ -13,7 +13,8 @@ enum class Mark { BOLD, ITALIC, BOLD_ITALIC, CODE, HEADING, RULE, QUOTE, SCRATCH
  * [open] is the `> ` and its [close] is the newline ending the line, for the reason given at
  * [Live.of]. A rule is all marker: its [open] is the whole line, and [content] and [close] are
  * empty. A scratch line is all content: nothing of it is hidden, the `+` included, and the whole
- * line is dimmed — see `Scratch`.
+ * line is dimmed — see `Scratch`. An escape's [open] is its backslash, [content] the one character
+ * after it, and [close] empty — see `Escapes`.
  */
 data class Span(
     val mark: Mark,
@@ -100,7 +101,7 @@ object Live {
     /**
      * Scan [text] for everything the editor styles.
      *
-     * Deliberately a small vocabulary — emphasis, code, headings, quotes, rules and scratch lines. Links and images are
+     * Deliberately a small vocabulary — emphasis, code, escapes, headings, quotes, rules and scratch lines. Links and images are
      * the segment splitter's business. Anything not recognised is left as the characters the user
      * typed, which is always the safe answer.
      */
@@ -146,7 +147,7 @@ object Live {
             )
         }
 
-        // Emphasis and code: see `Emphasis` for how runs pair up, nesting included. A rule's
+        // Emphasis, code and escapes: see `Emphasis` for how runs pair up, nesting included. A rule's
         // characters are never markers — `***` is three asterisks and also a rule, and 20 notes in
         // the archive use `- - -`.
         spans += Emphasis.spans(text, ::inRule)

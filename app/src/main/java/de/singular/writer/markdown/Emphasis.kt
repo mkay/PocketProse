@@ -3,7 +3,7 @@
 package de.singular.writer.markdown
 
 /**
- * Bold, italic and code inside a stretch of text, as [Span]s in its own coordinates.
+ * Bold, italic, code and backslash escapes inside a stretch of text, as [Span]s in its own coordinates.
  *
  * One scanner for every place that needs to know where emphasis is: the editor's live styling
  * ([Live.scan]) and the library's excerpt ([Inline.strip]), so that what a row strips and what the
@@ -33,6 +33,8 @@ package de.singular.writer.markdown
  * - **Nothing crosses a blank line.** A stray asterisk must not italicise the rest of the note.
  * - **Unclosed is text.** `**so` shows as typed; `**so*` is an italic with the spare `*` showing.
  * - **Code first.** A backtick pair is found before any emphasis, and a `*` inside it is code.
+ * - **An escaped character is never a marker** — `\*`, `\_`, or a backtick that would open code. Inside
+ *   code a backslash is a backslash. See [Escapes].
  *
  * A pair directly inside another pair with nothing between their markers — `***so***`, `_**so**_` —
  * comes back as one [Mark.BOLD_ITALIC] span, as the three-character spelling always did.
@@ -54,7 +56,7 @@ object Emphasis {
     }
 
     /**
-     * Every emphasis and code span in [text], sorted by where it opens. A position for which [skip]
+     * Every emphasis, code and escape span in [text], sorted by where it opens. A position for which [skip]
      * is true is never a marker — [Live] passes the lines that are rules.
      */
     fun spans(text: String, skip: (Int) -> Boolean = { false }): List<Span> {
@@ -68,10 +70,17 @@ object Emphasis {
         paragraph[text.length] = p
 
         val out = ArrayList<Span>()
-        val inCode = BooleanArray(text.length)
+        // Characters that are no emphasis marker: everything in code, and whatever is escaped.
+        val literal = BooleanArray(text.length)
 
         var i = 0
         while (i < text.length) {
+            if (text[i] == '\\' && i + 1 < text.length && Escapes.isEscapable(text[i + 1])) {
+                out += Span(Mark.ESCAPE, i until i + 1, i + 1 until i + 2, i + 2 until i + 2)
+                literal[i + 1] = true
+                i += 2
+                continue
+            }
             if (text[i] != '`' || skip(i)) { i++; continue }
             val contentStart = i + 1
             if (contentStart >= text.length || text[contentStart].isWhitespace()) { i++; continue }
@@ -80,7 +89,7 @@ object Emphasis {
             while (j < text.length && paragraph[j] == paragraph[i]) {
                 if (text[j] == '`' && !text[j - 1].isWhitespace() && !skip(j)) {
                     out += Span(Mark.CODE, i until contentStart, contentStart until j, j until j + 1)
-                    for (k in i..j) inCode[k] = true
+                    for (k in i..j) literal[k] = true
                     i = j + 1
                     closed = true
                     break
@@ -94,9 +103,9 @@ object Emphasis {
         i = 0
         while (i < text.length) {
             val c = text[i]
-            if ((c != '*' && c != '_') || inCode[i] || skip(i)) { i++; continue }
+            if ((c != '*' && c != '_') || literal[i] || skip(i)) { i++; continue }
             var e = i + 1
-            while (e < text.length && text[e] == c && !inCode[e] && !skip(e)) e++
+            while (e < text.length && text[e] == c && !literal[e] && !skip(e)) e++
             runs += Run(
                 ch = c,
                 start = i,

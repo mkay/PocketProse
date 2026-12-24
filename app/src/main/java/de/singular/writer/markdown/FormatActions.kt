@@ -91,13 +91,27 @@ object FormatActions {
         )
     }
 
-    /** [start] until [end] with whitespace taken off both ends, or null if nothing is left. */
+    /**
+     * [start] until [end] with whitespace taken off both ends, or null if nothing is left.
+     *
+     * An edge between an escaping backslash and its character moves out to take in both. The
+     * backslash is usually hidden, so nobody can see that they selected only the `#` of `G\#m`, and
+     * a marker written into the gap would be escaped in the `#`'s place.
+     */
     private fun tightened(text: String, start: Int, end: Int): Pair<Int, Int>? {
         var a = start.coerceIn(0, text.length)
         var b = end.coerceIn(0, text.length)
         while (a < b && text[a].isWhitespace()) a++
         while (b > a && text[b - 1].isWhitespace()) b--
-        return if (a < b) a to b else null
+        if (a >= b) return null
+        if ('\\' in text) {
+            for (s in Emphasis.spans(text)) {
+                if (s.mark != Mark.ESCAPE) continue
+                if (a == s.content.first) a--
+                if (b == s.content.first) b++
+            }
+        }
+        return a to b
     }
 
     private fun carries(mark: Mark, kind: Format): Boolean = when (kind) {

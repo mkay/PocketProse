@@ -159,4 +159,13 @@ class DuplicateTest {
         assertEquals(listOf("Ax"), index.matching(notes, Filters(duplicates = true, text = "x")).map { it.title + it.body })
         assertTrue(!Filters(duplicates = true).isEmpty)
     }
+
+    @Test
+    fun `an escaped character is found as shown and as written`() {
+        val rows = listOf(Row("Sieger", body = "A B G\\#m C\\#m"))
+        fun find(text: String) = NoteIndex(emptyList()).matching(rows, Filters(text = text)).size
+        assertEquals(1, find("g#m c#m"))
+        assertEquals(1, find("G\\#m"))
+        assertEquals(0, find("G\\m"))
+    }
 }
