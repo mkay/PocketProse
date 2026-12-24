@@ -16,7 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.text.Normalizer
@@ -62,6 +64,15 @@ class Vault(context: Context) {
     private val appContext = context.applicationContext
     private val resolver get() = appContext.contentResolver
     private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * Held while a note is being swapped and while the folder is being listed.
+     *
+     * A listing clears away the temp files it finds, taking them for the remains of a write that
+     * died. One found while its write is still going would be deleted between being verified and
+     * being renamed into place — after the original had gone.
+     */
+    private val folderLock = Mutex()
 
     /** The granted root, or null until the user has picked one — or if the grant has been revoked. */
     val root: Uri?
@@ -131,7 +142,9 @@ class Vault(context: Context) {
      * the phone came back online. The dates the user cares about live in the notes themselves and
      * arrive in phase 1; until then, alphabetical is the only order that is stable.
      */
-    suspend fun list(): VaultListing = withContext(Dispatchers.IO) {
+    suspend fun list(): VaultListing = folderLock.withLock { listLocked() }
+
+    private suspend fun listLocked(recovered: Boolean = false): VaultListing = withContext(Dispatchers.IO) {
         val tree = root ?: return@withContext VaultListing(
             error = if (rootWasSet) VaultFailure.FOLDER_UNREACHABLE else VaultFailure.NO_FOLDER_CHOSEN,
         )
@@ -175,9 +188,10 @@ class Vault(context: Context) {
         }
         // Anything left over from an interrupted write is dealt with before the listing is
         // returned, so a recovered note appears in the very listing that found the temp file.
-        if (temps.isNotEmpty()) {
-            recoverTemp(tree, temps, files.map { it.name }.toSet())
-            return@withContext list()
+        // Once: a temp that could be neither read nor moved is left lying, and passed over.
+        if (temps.isNotEmpty() && !recovered) {
+            recoverTemp(tree, temps, files)
+            return@withContext listLocked(recovered = true)
         }
         VaultListing(
             files = files.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { f -> f.name }),
@@ -317,6 +331,9 @@ class Vault(context: Context) {
      * code in this app that can leave a note half-written, and it should stay one.
      */
     private suspend fun write(note: IndexedNote, updated: Note): SaveResult =
+        folderLock.withLock { writeLocked(note, updated) }
+
+    private suspend fun writeLocked(note: IndexedNote, updated: Note): SaveResult =
         withContext(Dispatchers.IO) {
             if (!note.roundTrips) return@withContext SaveResult.Refused
             val text = updated.render()
@@ -1051,9 +1068,7 @@ class Vault(context: Context) {
 
             val stem = note.file.name.removeSuffix(".md")
             val taken = list().files.map { it.name }.toSet()
-            val name = generateSequence(2) { it + 1 }
-                .map { "$stem $it.md" }
-                .first { it !in taken }
+            val name = numbered(stem, taken)
 
             // The copy carries the tag change too. A conflict is not a reason to lose the chip the
             // user just tapped — that would make "keep both" quietly mean "keep neither version of
@@ -1084,19 +1099,30 @@ class Vault(context: Context) {
      * [save] and the next launch is the only chance to notice. Two cases, distinguished by whether
      * the real note is still there:
      *
-     * - The note exists: the write died before the swap, so the temp is a stale draft and is
-     *   deleted. The note on disk is untouched and correct.
+     * - The note exists: the write died before the swap. The note on disk is untouched, and the temp
+     *   holds what was being saved — which nothing else does. It becomes a numbered note beside the
+     *   original, the same keep-both as [saveCopy]: whether it was written to its end cannot be
+     *   known, so it must not replace anything, and it is somebody's words, so it must not go. Until
+     *   0.3 it was deleted. Only one that says nothing new is: see [isSpent].
      * - The note is gone: the write died *inside* the swap, after the delete and before the rename.
      *   The temp holds the complete new text, so it is renamed into place. This is the case the
      *   whole temp-file dance exists for.
      */
-    private fun recoverTemp(tree: Uri, temps: List<NoteFile>, notes: Set<String>) {
+    private suspend fun recoverTemp(tree: Uri, temps: List<NoteFile>, notes: List<NoteFile>) {
+        val taken = notes.map { it.name }.toMutableSet()
         for (temp in temps) {
             val target = temp.name.removeSuffix(TEMP_SUFFIX)
-            runCatching {
-                if (target in notes) DocumentsContract.deleteDocument(resolver, temp.uri)
-                else DocumentsContract.renameDocument(resolver, temp.uri, target)
+            val note = notes.firstOrNull { it.name == target }
+            val name = if (note == null) target else {
+                val draft = read(temp.uri) ?: continue
+                if (isSpent(draft, read(note.uri))) {
+                    runCatching { DocumentsContract.deleteDocument(resolver, temp.uri) }
+                    continue
+                }
+                numbered(target.removeSuffix(".md"), taken)
             }
+            runCatching { DocumentsContract.renameDocument(resolver, temp.uri, name) }
+            taken += name
         }
     }
 
@@ -1255,6 +1281,17 @@ class Vault(context: Context) {
         private const val UNTITLED = "Note"
 
         const val TEMP_SUFFIX = ".pocketprose-tmp"
+
+        /** The first free `Atlantik 2.md` beside `Atlantik.md`. */
+        fun numbered(stem: String, taken: Set<String>): String =
+            generateSequence(2) { it + 1 }.map { "$stem $it.md" }.first { it !in taken }
+
+        /**
+         * Whether the [draft] a dead write left behind holds nothing that [note] does not: it never
+         * got a byte, or was cut short of a note it was otherwise repeating.
+         */
+        fun isSpent(draft: String, note: String?): Boolean =
+            draft.isBlank() || (note != null && note.startsWith(draft))
 
         /** The subfolder attachments go in. The archive's own, holding its 19 PNGs and 7 PDFs. */
         const val ATTACHMENTS = "attachments"

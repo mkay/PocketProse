@@ -182,4 +182,21 @@ class NoteDocumentTest {
         assertTrue(document.isEmpty)
         assertEquals("\n", document.body())
     }
+
+    @Test
+    fun `a document knows whether it holds unsaved writing`() {
+        val note = Note.parse(text)
+        assertEquals(false, documentFor(note).differsFrom(note))
+        assertTrue(documentFor(note).apply { bufferAt(0).setTextAndPlaceCursorAtEnd("a word") }.differsFrom(note))
+        assertTrue(documentFor(note).apply { toggleTag("100") }.differsFrom(note))
+        assertTrue(documentFor(note).apply { titleBuffer.setTextAndPlaceCursorAtEnd("Pazifik") }.differsFrom(note))
+    }
+
+    @Test
+    fun `renaming the file keeps what is being typed`() {
+        val document = documentFor(Note.parse(text))
+        document.bufferAt(0).setTextAndPlaceCursorAtEnd("a word")
+        document.name = "Pazifik.md"
+        assertEquals("a word", document.bufferAt(0).text.toString())
+    }
 }

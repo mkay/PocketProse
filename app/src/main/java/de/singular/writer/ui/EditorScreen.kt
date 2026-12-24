@@ -123,6 +123,7 @@ import de.singular.writer.markdown.FormatActions
 import de.singular.writer.markdown.Formatted
 import de.singular.writer.markdown.ImageRef
 import de.singular.writer.markdown.LinkRef
+import de.singular.writer.markdown.Note
 import de.singular.writer.markdown.Segment
 import de.singular.writer.markdown.Segments
 import de.singular.writer.markdown.Tags
@@ -148,7 +149,11 @@ import java.time.Instant
  * song into another's, and the only way to be sure that cannot happen is to carry the identity
  * around with the state rather than to reason about which composition holds what.
  */
-class NoteDocument(val name: String, body: String, tags: List<String>, title: String) {
+class NoteDocument(name: String, body: String, tags: List<String>, title: String) {
+
+    /** Changes only when the open note's file is renamed, so the buffers and the cursor stay put. */
+    var name: String by mutableStateOf(name)
+        internal set
 
     /**
      * Whether the note's body opens on the blank line that separates it from the frontmatter.
@@ -189,6 +194,9 @@ class NoteDocument(val name: String, body: String, tags: List<String>, title: St
 
     /** The title as it stands, for the save path. */
     fun title(): String = titleBuffer.text.toString()
+
+    /** Whether saving this over [note] would write anything — asked exactly as `Vault.save` asks it. */
+    fun differsFrom(note: Note): Boolean = note.withTags(body(), tags, Instant.EPOCH, title()) != null
 
     /** Whether any stretch of the note has a line the draft view would leave out. See `Scratch`. */
     fun hasScratch(): Boolean = segments.indices.any { i ->

@@ -172,6 +172,17 @@ data class IndexedNote(
 
     private fun instant(value: String?): Instant? =
         value?.let { runCatching { Instant.parse(it) }.getOrNull() }
+
+    /**
+     * This note after [text] was written to it, at [uri] and hashing to [hash].
+     *
+     * [roundTrips] is recomputed rather than carried over, because the note being written is a new
+     * one: the same gate that read it must pass on what is going back.
+     */
+    fun written(uri: android.net.Uri, text: String, hash: String): IndexedNote {
+        val note = Note.parse(text)
+        return IndexedNote(file.copy(uri = uri), note, hash, roundTrips = note.render() == text)
+    }
 }
 
 /**
@@ -213,20 +224,9 @@ class NoteIndex(notes: List<IndexedNote>) {
      *
      * The folder is still re-read on returning to the foreground, which is where a re-read belongs —
      * it is for changes the app did not make.
-     *
-     * [roundTrips] is recomputed rather than carried over, because the note being written is a new
-     * one: the same gate that read it must pass on what is going back.
      */
-    fun replacing(old: IndexedNote, uri: android.net.Uri, text: String, hash: String): NoteIndex {
-        val note = Note.parse(text)
-        val replaced = IndexedNote(
-            file = old.file.copy(uri = uri),
-            note = note,
-            contentHash = hash,
-            roundTrips = note.render() == text,
-        )
-        return NoteIndex(notes.map { if (it.file.name == old.file.name) replaced else it })
-    }
+    fun replacing(old: IndexedNote, written: IndexedNote): NoteIndex =
+        NoteIndex(notes.map { if (it.file.name == old.file.name) written else it })
 
     /**
      * This index with one note renamed — a new name and a new uri, the same note inside.

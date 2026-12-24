@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.activity.viewModels
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -56,6 +57,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -76,7 +78,6 @@ import de.singular.writer.ui.MoveTagsDialog
 import de.singular.writer.ui.MergeNotesDialog
 import de.singular.writer.ui.RenameTagDialog
 import de.singular.writer.ui.EditorScreen
-import de.singular.writer.ui.NoteDocument
 import de.singular.writer.ui.ConflictDialog
 import de.singular.writer.ui.DeleteDialog
 import de.singular.writer.ui.DeleteSelectionDialog
@@ -90,9 +91,7 @@ import de.singular.writer.ui.SupportDialog
 import de.singular.writer.ui.TagDrawer
 import de.singular.writer.ui.isDark
 import de.singular.writer.vault.Attachments
-import de.singular.writer.vault.IndexedNote
 import de.singular.writer.vault.IndexDump
-import de.singular.writer.vault.NoteIndex
 import de.singular.writer.vault.CreateResult
 import de.singular.writer.vault.DeleteResult
 import de.singular.writer.vault.Filters
@@ -124,6 +123,9 @@ class MainActivity : AppCompatActivity() {
      * by the composition, which nulls it so a rotation does not ask the question twice.
      */
     private val incoming = mutableStateOf<Incoming?>(null)
+
+    /** The same one the composition gets from `viewModel()`. */
+    private val session: Session by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -174,6 +176,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * The earliest word that the writer is on the way out, and the one that leaves time to save.
+     *
+     * Opening the recent apps takes the top away seconds before anything is paused. Swiping the app
+     * off from there pauses, stops, destroys and kills it within about a tenth of a second, and a
+     * save begun at the stop was measured losing that race (2026-12-24, Android 16). In split-screen
+     * this is also the only word there is: the other half being tapped stops nothing here.
+     *
+     * Android 10 and up. Below that the pause, in the lifecycle observer, is what comes first.
+     */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity) session.saveInBackground()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -220,10 +237,13 @@ sealed class Incoming {
 @Composable
 private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>) {
     val context = LocalContext.current
-    val vault = remember { Vault(context) }
+    // What survives this composition being thrown away and built again — see `Session`.
+    val session = viewModel<Session>()
+    val vault = session.vault
     val scope = rememberCoroutineScope()
 
-    var index by remember { mutableStateOf(NoteIndex(emptyList())) }
+    // Delegated, so that a coroutine started from here reads the folder as it is by then.
+    val index by session::index
     // Seeded from what is already known, so the first frame is right rather than corrected a moment
     // later. `rootWasSet` and `cachedRootName` are preference reads and cost nothing; only the note
     // list needs a provider, and `loading` covers that gap.
@@ -231,7 +251,7 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
     var error by remember {
         mutableStateOf(if (vault.rootWasSet) null else VaultFailure.NO_FOLDER_CHOSEN)
     }
-    var loading by remember { mutableStateOf(vault.rootWasSet) }
+    var loading by remember { mutableStateOf(vault.rootWasSet && session.index.size == 0) }
     // The three questions as one value. `searchOpen` is only whether the dialog is up — the filters
     // outlive it, which is the point: you close the dialog to look at what you asked for.
     var filters by remember { mutableStateOf(Filters()) }
@@ -265,50 +285,16 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
     var showSettings by remember { mutableStateOf(false) }
     var showSupport by remember { mutableStateOf(false) }
 
-    // The note being written in, if any. Held as the uri rather than the IndexedNote so a refresh
-    // underneath us re-resolves it rather than pinning a stale copy.
-    var openNoteUri by remember { mutableStateOf<String?>(null) }
-    val openNote: IndexedNote? = remember(index, openNoteUri) {
-        openNoteUri?.let { uri -> index.notes.firstOrNull { it.file.uri.toString() == uri } }
-    }
-    // One document per note, keyed on the note's **file name**.
-    //
-    // Not on the uri, which was the original key and was wrong in a way that cost a tag: `Vault.save`
-    // swaps a note by deleting the old document and renaming a temp into its place, so the provider
-    // hands back a new id for the same file. Keying on that rebuilt the document after every save —
-    // and rebuilt it from an `index` that the refresh had not yet replaced, so `openNote` was
-    // momentarily null and the document came back **empty**. A second save in that window wrote an
-    // empty tag list, and would have written an empty body.
-    //
-    // The name survives the swap, being what the temp is renamed to. Not on the content either, so
-    // a background refresh does not throw away what is being typed.
-    // Bumped when the note's *structure* has changed underneath the editor — today only by an image
-    // being inserted. The document is otherwise keyed on the file name alone, deliberately: it must
-    // survive a save, which swaps the document id, and a background refresh, which must not throw
-    // away what is being typed.
-    //
-    // An image is the one edit that changes how the note is cut up. `Segments.split` makes a segment
-    // out of an image line, and the buffers were built when the note opened — so the link lands in a
-    // text field as text and stays text until the document is made again. Bumping this is what makes
-    // it a picture, and it is only ever bumped *after* a save has returned, so the rebuild reads an
-    // index that already holds the new bytes. Rebuilding before that is what once emptied a document
-    // and cost a tag; see the note below.
-    var documentGeneration by remember { mutableStateOf(0) }
-    val document = remember(openNote?.file?.name, documentGeneration) {
-        NoteDocument(
-            name = openNote?.file?.name.orEmpty(),
-            body = openNote?.note?.body.orEmpty(),
-            tags = openNote?.note?.tags.orEmpty(),
-            title = openNote?.note?.title.orEmpty(),
-        )
-    }
+    // The note being written in, if any, with what has been typed into it.
+    val open = session.open
     val attachments = remember { Attachments(vault, context) }
 
     // Which of a note's links point at nothing. Resolved once per note rather than per frame: the
     // archive has 24 dead links and finding that out is a provider query each.
-    val links = remember(openNoteUri) { openNote?.let { Segments.linksIn(it.note.body) }.orEmpty() }
-    var missingLinks by remember(openNoteUri) { mutableStateOf(emptySet<String>()) }
-    LaunchedEffect(openNoteUri, links) {
+    val openUri = open?.note?.file?.uri
+    val links = remember(openUri) { open?.let { Segments.linksIn(it.note.note.body) }.orEmpty() }
+    var missingLinks by remember(openUri) { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(openUri, links) {
         missingLinks = links
             .filterNot { Attachments.isAbsoluteUrl(it.target) }
             .filter { attachments.resolve(it.target) == null }
@@ -318,18 +304,23 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
 
     // A conflict holds the editor open with the user's text intact until they choose. Never
     // overwrite, never merge — see SaveResult.Conflict.
-    var conflict by remember { mutableStateOf(false) }
+    val conflict = session.conflict
     // The two things that need a yes before they happen: making a file and removing one.
-    var naming by remember { mutableStateOf(false) }
+    var naming by session::naming
     // What the new-note dialog opens with and what the note is made of, when it was opened from
     // outside — the share sheet, or the shortcut. Empty for the button in the bar.
-    var namingTitle by remember { mutableStateOf("") }
-    var namingBody by remember { mutableStateOf("") }
+    var namingTitle by session::namingTitle
+    var namingBody by session::namingBody
     // Set only by createNote, so the keyboard comes up for a note that was just made and for no
     // other. Cleared on leaving, or reopening that same note later would raise it again.
     var focusNewNote by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    // Put into words here rather than where it happened: the save may have run with no screen up.
+    LaunchedEffect(session.saveFailure) {
+        session.saveFailure?.let { message = context.getString(R.string.save_failed, context.describe(it)) }
+        session.saveFailure = null
+    }
 
     // The folder is read once at a time, however many things ask for it.
     //
@@ -346,9 +337,8 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
     fun refresh(): Job {
         reading?.let { if (it.isActive) return it }
         return scope.launch {
-            val (loaded, failure) = vault.readAll()
+            val failure = session.readFolder()
             loading = false
-            index = loaded
             error = failure
             folderName = vault.rootName()
             // A synced-in image would otherwise stay missing until the app was restarted.
@@ -356,57 +346,12 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
             // A tag that no longer exists after a sync would otherwise filter the list down to nothing
             // with no way to tell why.
             val tag = filters.tag
-            if (tag != null && index.allTags.none { Tags.isUnder(it, tag) }) {
+            if (tag != null && session.index.allTags.none { Tags.isUnder(it, tag) }) {
                 filters = filters.copy(tag = null)
             }
             // Debug builds only, and app-private — see IndexDump.
-            IndexDump.write(context, loaded)
+            IndexDump.write(context, session.index)
         }.also { reading = it }
-    }
-
-    /**
-     * Save the open note, if it needs saving.
-     *
-     * Called on leaving the editor and on the app going to the background — not on a timer and not
-     * on every keystroke. `Note.withTags` makes an unchanged note a no-op on disk — unchanged in
-     * its tags as well as in its words — so the common case of opening a note and closing it writes
-     * nothing at all, which is what keeps the archive's dates intact.
-     */
-    suspend fun saveOpenNote(): Boolean {
-        val note = openNote ?: return true
-        // Never write one note's editor into another note's file. This should be impossible, the
-        // document being keyed on the very name compared here — but the cost of being wrong is
-        // somebody's only copy of a song, so it is checked rather than reasoned about.
-        if (document.name != note.file.name) return true
-        return when (
-            val result = vault.save(note, document.body(), document.tags, newTitle = document.title())
-        ) {
-            is SaveResult.Unchanged, is SaveResult.Refused -> true
-            is SaveResult.Saved -> {
-                // The uri changes: the swap in Vault.save deletes the old document and renames the
-                // temp into its place, and the provider hands the result a new document id. Without
-                // re-pointing here, backgrounding the app mid-note would leave this pointing at a
-                // document that no longer exists — the editor would close by itself on return, and
-                // anything typed after that would have nowhere to go.
-                //
-                // **The index is updated in place, not re-read.** Pointing at the new uri while the
-                // old index was still in place left it resolving to no note at all, which closed the
-                // editor on its own and — before the document was keyed on the file name — silently
-                // emptied it. Waiting for a full re-read fixed that and cost three or four seconds
-                // on every back tap, which is the wrong price for news the app already has: it
-                // wrote the bytes and verified the hash itself.
-                index = index.replacing(note, result.uri, result.text, result.hash)
-                openNoteUri = result.uri.toString()
-                true
-            }
-            is SaveResult.Conflict -> { conflict = true; false }
-            // Wrapped here rather than at the snackbar: this is the one message in the app that
-            // arrives as a bare fragment, and the screen showing it cannot know that.
-            is SaveResult.Failed -> {
-                message = context.getString(R.string.save_failed, context.describe(result.reason))
-                false
-            }
-        }
     }
 
     /**
@@ -417,26 +362,18 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
      * a file that no longer exists, and the editor holding the only copy of the words. A conflict or
      * a refusal stops here with the note untouched, which is the same answer leaving the editor gets.
      *
-     * The note is then re-resolved rather than taken from the composition: `saveOpenNote` re-points
-     * `openNoteUri` when it writes, so the `openNote` this lambda closed over may already be the
-     * previous document. Reading the state again is the only way to be sure which file is being
-     * renamed — and this is the app's one gesture that acts on a file by identity while the identity
-     * is in motion.
+     * The note is then taken from the session rather than from the composition: the save may have
+     * made a new document, and this is the app's one gesture that acts on a file by identity while
+     * the identity is in motion.
      *
-     * Index first, then the uri, exactly as in `saveOpenNote`: pointing at the new document while
-     * the old index is still in place resolves to no note at all, which closes the editor by itself.
      * Updated in place rather than re-read, because a rename is news the app already has — the bytes
      * did not change, only what they are called.
      */
     fun renameNote(stem: String) = scope.launch {
-        if (!saveOpenNote()) return@launch
-        val uri = openNoteUri ?: return@launch
-        val note = index.notes.firstOrNull { it.file.uri.toString() == uri } ?: return@launch
+        if (!session.save()) return@launch
+        val note = session.open?.note ?: return@launch
         when (val result = vault.renameNote(note, stem)) {
-            is RenameNoteResult.Renamed -> {
-                index = index.renamed(note, result.uri, result.name)
-                openNoteUri = result.uri.toString()
-            }
+            is RenameNoteResult.Renamed -> session.renamed(result.uri, result.name)
             // The dialog refuses both of these before the write; reaching them means the folder
             // changed underneath the dialog, which is a sync doing its job rather than a bug.
             RenameNoteResult.Unchanged -> Unit
@@ -473,12 +410,17 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
      * path needs, and for the same reason.
      */
     fun createNote(title: String, body: String = "") = scope.launch {
+        // The shortcut and the share sheet can both ask while another note is being written in.
+        if (!session.save()) return@launch
         when (val result = vault.create(title, body)) {
             is CreateResult.Failed -> message = context.getString(R.string.create_failed, context.describe(result.reason))
             is CreateResult.Made -> {
+                fun made() = session.index.notes.firstOrNull { it.file.uri == result.uri }
                 refresh().join()
+                // The read just joined may have begun before the note was there.
+                if (made() == null) refresh().join()
                 focusNewNote = true
-                openNoteUri = result.uri.toString()
+                made()?.let(session::open)
             }
         }
     }
@@ -533,7 +475,12 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
                 Lifecycle.Event.ON_START -> refresh()
                 // Leaving the app is the other moment a note must reach disk. Without this, a note
                 // written and then swiped away would be lost.
-                Lifecycle.Event.ON_STOP -> scope.launch { saveOpenNote() }
+                //
+                // Through the session and not through `scope`: this observer is made once, so
+                // anything it captured would be the state of the first frame, when no note was open
+                // — which is how it came to save nothing from 0.1 to 0.3 — and `scope` is cancelled
+                // a moment after this when the activity is being rebuilt.
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> session.saveInBackground()
                 else -> Unit
             }
         }
@@ -764,8 +711,13 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
             Incoming.NewNote -> { namingTitle = ""; namingBody = "" }
             is Incoming.Shared -> { namingTitle = request.title; namingBody = request.body }
             Incoming.Search -> {
-                openNoteUri = null
-                searchOpen = true
+                // In `scope`: consuming the request above restarts this effect.
+                scope.launch {
+                    if (session.save()) {
+                        session.close()
+                        searchOpen = true
+                    }
+                }
                 return@LaunchedEffect
             }
         }
@@ -831,11 +783,12 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
         return
     }
 
-    if (openNote != null) {
+    if (open != null) {
+        val (openNote, document) = open
         fun leave() = scope.launch {
-            if (saveOpenNote()) {
+            if (session.save()) {
                 focusNewNote = false
-                openNoteUri = null
+                session.close()
             }
         }
 
@@ -874,11 +827,12 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
             onImagesChanged = {
                 scope.launch {
                     // Saved first, then rebuilt. The other order hands the editor a document built
-                    // from an index that has not seen the link yet, which is the empty-document bug
-                    // the comment on `documentGeneration` is about.
-                    if (saveOpenNote()) {
+                    // from a note that has not seen the link yet. Rebuilt at all because an image is
+                    // the one edit that changes how the note is cut up: `Segments.split` makes a
+                    // segment of an image line, and until then the link is text in a text field.
+                    if (session.save()) {
                         attachments.forget()
-                        documentGeneration++
+                        session.rebuildDocument()
                     }
                 }
             },
@@ -891,8 +845,8 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
                 scope.launch {
                     // Saved first: the other app gets the file, and the file has to be the note as
                     // it reads on screen, not as it read when it was opened.
-                    if (!saveOpenNote()) return@launch
-                    val uri = openNote.file.uri
+                    if (!session.save()) return@launch
+                    val uri = session.open?.note?.file?.uri ?: return@launch
                     val intent = attachments.share(uri, attachments.mimeTypeOf(uri))
                     runCatching { context.startActivity(intent) }
                         .onFailure { message = noOpener }
@@ -913,7 +867,7 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
                         if (vault.delete(openNote)) {
                             // Out of the note first, then out of the index. Leaving it the other way
                             // round shows an editor whose file is already gone.
-                            openNoteUri = null
+                            session.close()
                             refresh()
                         } else {
                             message = deleteFailed
@@ -934,19 +888,18 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
                             document.tags,
                             newTitle = document.title(),
                         )
-                        conflict = false
+                        session.conflict = false
                         if (result is SaveResult.Failed) {
                             message = context.getString(R.string.save_failed, context.describe(result.reason))
                         } else {
+                            session.close()
                             refresh()
-                            openNoteUri = null
                         }
                     }
                 },
                 onDiscard = {
-                    conflict = false
-                    openNoteUri = null
-                    scope.launch { refresh() }
+                    session.close()
+                    refresh()
                 },
             )
         }
@@ -1213,7 +1166,7 @@ private fun PocketProseApp(settings: Settings, incoming: MutableState<Incoming?>
             },
             onOpenDrawer = { scope.launch { drawerState.open() } },
             onChooseFolder = { pickFolder.launch(null) },
-            onOpenNote = { openNoteUri = it.file.uri.toString() },
+            onOpenNote = { session.open(it) },
             onNewNote = {
                 namingTitle = ""
                 namingBody = ""
